@@ -40,7 +40,7 @@ export default async function Home({ searchParams }: Props) {
   const { articles, hasMore, limit } = await fetchNews(category, page, sort, q, topic);
 
   return (
-    <main id="main">
+    <main id="main" className="site-container">
       <JsonLd data={{
         '@context': 'https://schema.org',
         '@graph': [
@@ -58,7 +58,7 @@ export default async function Home({ searchParams }: Props) {
         ],
       }} />
       {(!category || category === 'science') && (
-        <nav className="site-container science-topics" aria-label="বিজ্ঞানের শাখা">
+        <nav className="science-topics" aria-label="বিজ্ঞানের শাখা">
           <Link href={newsHref(category, 1, sort, q)} aria-current={!topic ? 'page' : undefined}>সব বিষয়</Link>
           {scienceTopicKeys.map(key => (
             <Link key={key} href={newsHref('science', 1, sort, q, key)} aria-current={key === topic ? 'page' : undefined}>
@@ -67,7 +67,7 @@ export default async function Home({ searchParams }: Props) {
           ))}
         </nav>
       )}
-      <section className="site-container edition">
+      <section className="edition">
         {articles.length === 0 ? (
           <div className="py-14 text-center">
             <h1 className="text-2xl font-bold">{q ? 'এই শিরোনামে কোনো খবর পাওয়া যায়নি' : 'এই পাতায় কোনো খবর নেই'}</h1>
