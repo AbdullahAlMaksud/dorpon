@@ -37,7 +37,7 @@ export async function generateMetadata({ searchParams }: Props): Promise<Metadat
 
 export default async function Home({ searchParams }: Props) {
   const { category, topic, page, sort, q, section, name, url } = edition(await searchParams);
-  const { articles, hasMore, limit } = await fetchNews(category, page, sort, q, topic);
+  const { articles, hasMore, offset } = await fetchNews(category, page, sort, q, topic);
 
   return (
     <main id="main" className="site-container">
@@ -51,7 +51,7 @@ export default async function Home({ searchParams }: Props) {
             name,
             description: siteDescription, inLanguage: 'bn-BD', isPartOf: { '@id': siteHref('/#website') },
             mainEntity: { '@type': 'ItemList', itemListElement: articles.map((article, index) => ({
-              '@type': 'ListItem', position: (page - 1) * limit + index + 1, name: article.title,
+              '@type': 'ListItem', position: offset + index + 1, name: article.title,
               url: siteHref('/article/' + article.id),
             })) },
           },

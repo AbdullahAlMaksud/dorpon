@@ -45,7 +45,7 @@ function toPreview(article: NewsRow) {
   });
 }
 
-async function rankedRows({ category, topic, limit, page, q, sort }: NewsQuery) {
+async function rankedRows({ category, topic, limit, page, offset, q, sort }: NewsQuery) {
   const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000);
   // Current coverage leads the feed. Older coverage remains available in the archive.
   const filter = {
@@ -74,7 +74,7 @@ async function rankedRows({ category, topic, limit, page, q, sort }: NewsQuery) 
     { $match: { $or: [{ sourceCount: { $gte: 2 } }, { selectionMode: { $in: ['latest', 'discovery', 'popular'] }, sourceCount: { $gte: 1 } }] } },
     { $addFields: { current: { $gte: ['$publishedDate', cutoff] } } },
     { $sort: sort === 'latest' ? { publishedDate: -1, _id: -1 } : { current: -1, sourceCount: -1, publishedDate: -1, _id: -1 } },
-    { $skip: (page - 1) * limit },
+    { $skip: offset ?? (page - 1) * limit },
     { $limit: limit + 1 },
     { $project: { title: 1, summary: 1, category: 1, topic: 1, sourceCount: 1, publishedDate: 1, updatedAt: 1, originalSources: 1, translation: 1, translatedSource: 1, coverImages: 1, body: 1 } },
   ]);

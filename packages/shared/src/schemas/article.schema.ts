@@ -61,6 +61,7 @@ export const newsQuerySchema = z.object({
   sort: z.enum(['latest', 'ranked']).optional(),
   q: z.string().trim().max(100).optional(),
   limit: z.number().int().min(1).max(50).default(24),
+  offset: z.number().int().min(0).max(50000).optional(),
   page: z.number().int().min(1).max(1000).default(1),
 });
 

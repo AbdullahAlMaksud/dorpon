@@ -150,7 +150,7 @@ Keep credentials in local environment files or the hosting provider’s secret s
 
 ## API and MCP
 
-The public REST API exposes `GET /health`, `GET /api/v1/news`, and `GET /api/v1/news/:id`. The news list accepts `category`, `topic` (for example `science` with `topic=physics`), `page`, `limit`, `sort` (ranked or latest), and `q` (literal headline search up to 100 characters).
+The public REST API exposes `GET /health`, `GET /api/v1/news`, and `GET /api/v1/news/:id`. The news list accepts `category`, `topic` (for example `science` with `topic=physics`), `page`, `limit`, `sort` (ranked or latest), and `q` (literal headline search up to 100 characters). Optional zero-based `offset` overrides the page-derived skip. The reader keeps the 13-story front page and shows up to 12 stories on each listing page.
 
 Connect MCP clients with Streamable HTTP at `/mcp` on the configured API. The server accepts MCP requests over `POST`.
 

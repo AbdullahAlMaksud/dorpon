@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { activeCategories, isApprovedFetchUrl, newsQuerySchema } from '@dorpon/shared';
+import { ArticleModel } from '../models/article.model.js';
+import { newsRoutes } from '../routes/news.route.js';
 import { edition, nextSlot, providerReset } from './publication.service.js';
 import { editorial, museumFeature, reviewedFeature } from './features.service.js';
 
@@ -54,4 +56,19 @@ test('museum material must be public domain with two matching identifiers', () =
   assert.equal(museumFeature({ ...object, accessionNumber: 'def' }, entity), undefined);
   assert.throws(() => museumFeature({ ...object, isPublicDomain: false }, entity));
   assert.throws(() => museumFeature({ ...object, primaryImageSmall: 'https://example.com/' }, entity));
+});
+
+test('news pagination supports the front page boundary and retains normal page offsets', async t => {
+  const offsets: number[] = [];
+  t.mock.method(ArticleModel, 'aggregate', async (pipeline: { $skip?: number; $limit?: number }[]) => {
+    offsets.push(pipeline.find(step => step.$skip !== undefined)!.$skip!);
+    assert.equal(pipeline.find(step => step.$limit)!.$limit, 13);
+    return [];
+  });
+  for (const query of ['page=2&offset=13', 'page=3&offset=25', 'page=2', 'page=3&category=science']) {
+    const response = await newsRoutes.request('/?limit=12&' + query);
+    assert.equal(response.status, 200);
+  }
+  assert.deepEqual(offsets, [13, 25, 12, 24]);
+  for (const offset of [-1, 1.5, 50001]) assert.equal(newsQuerySchema.safeParse({ offset }).success, false);
 });

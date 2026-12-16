@@ -6,10 +6,11 @@ import { findArticle, listNews } from '../services/news.service.js';
 export const newsRoutes = new Hono();
 
 newsRoutes.get('/', async (context) => {
-  const { category, topic, limit, page, sort, q } = context.req.query();
+  const { category, topic, limit, offset, page, sort, q } = context.req.query();
   const query = newsQuerySchema.safeParse({
     category, topic, sort, q,
     limit: limit === undefined ? undefined : Number(limit),
+    offset: offset === undefined ? undefined : Number(offset),
     page: page === undefined ? undefined : Number(page),
   });
   if (!query.success) throw new AppError(400, 'INVALID_QUERY', 'Invalid news query');

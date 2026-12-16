@@ -29,9 +29,15 @@ export async function fetchSitemapNews(page: number) {
   return news;
 }
 
+const listingSize = 12;
+// The home page has one lead, four briefs and two rows of four stories.
+const frontPageSize = 1 + 4 + 8;
+
 export async function fetchNews(category: Category | undefined, page: number, sort?: 'latest' | 'ranked', q?: string, topic?: ScienceTopic) {
-  const limit = sort === 'latest' || q ? 50 : 13;
-  const params = new URLSearchParams({ page: String(page), limit: String(limit) });
+  const firstPageSize = category || topic || q || sort === 'latest' ? listingSize : frontPageSize;
+  const limit = page === 1 ? firstPageSize : listingSize;
+  const offset = page === 1 ? 0 : firstPageSize + (page - 2) * listingSize;
+  const params = new URLSearchParams({ page: String(page), limit: String(limit), offset: String(offset) });
   if (q) params.set('q', q);
   if (sort) params.set('sort', sort);
   if (category) params.set('category', category);
@@ -41,7 +47,7 @@ export async function fetchNews(category: Category | undefined, page: number, so
   // Older API instances return ranked pages and ignore the new query parameters.
   if (q) news.articles = news.articles.filter(article => article.title.includes(q));
   if (sort === 'latest') news.articles.sort((a, b) => b.publishedDate.localeCompare(a.publishedDate));
-  return { ...news, limit };
+  return { ...news, offset };
 }
 
 export function fetchArticle(id: string) {
