@@ -24,6 +24,7 @@ function harness() {
   const records: RecordJob[] = [];
   let leased = false;
   let full = false;
+  let available = false;
   let executions = 0;
   let failReads = false;
   let work: () => Promise<void> = async () => undefined;
@@ -64,6 +65,7 @@ function harness() {
       async () => { executions++; await work(); full = true; return result; }, {
         // The test double implements the Mongo operations this runner uses; no database or AI is contacted.
         jobs: store as unknown as typeof PipelineJobModel, lease, now: () => clock,
+        budgetAvailable: async () => available,
         counts: async () => full ? { science: 4, facts: 2 } : { science: 1, facts: 0 },
       });
   }
@@ -75,7 +77,7 @@ function harness() {
       processed: 0, total: 0, saved: 0, articleIds: [], ...(stage === 'completed' ? { result: { ...result } } : {}),
     });
   }
-  return { records, runner, seed, fill: () => { full = true; }, executions: () => executions,
+  return { records, runner, seed, increase: () => { available = true; }, fill: () => { full = true; }, executions: () => executions,
     advance: (ms: number) => { clock += ms; }, hold: (task: () => Promise<void>) => { work = task; },
     failReads: () => { failReads = true; } };
 }
@@ -180,4 +182,20 @@ test('the refresh endpoint requires the API secret and GET requests never start 
   assert.equal(response.status, 200); assert.equal((await response.json()).reason, 'fresh');
   assert.equal(h.records.length, 1); assert.equal(h.executions(), 0);
   await runner.stop();
+});
+
+test('rechecks local budget only on a local pause and respects provider cooldown', async () => {
+  for (const code of ['AI_LOCAL_BUDGET', 'AI_QUOTA_EXHAUSTED']) {
+    const h = harness();
+    h.hold(async () => { throw new AppError(429, code, 'quota'); });
+    const runner = h.runner();
+    await assert.rejects(runner.run(), { code });
+    await setImmediate();
+    assert.equal((await runner.ensureFresh()).reason, 'cooldown');
+    h.increase();
+    h.hold(async () => undefined);
+    assert.equal((await runner.ensureFresh()).reason, code === 'AI_LOCAL_BUDGET' ? 'started' : 'cooldown');
+    await setImmediate();
+    await runner.stop();
+  }
 });

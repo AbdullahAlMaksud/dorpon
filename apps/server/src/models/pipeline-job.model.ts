@@ -14,6 +14,7 @@ const schema = new Schema({
   saved: { type: Number, default: 0 },
   articleIds: { type: [String], default: [] },
   message: String,
+  failureCode: String,
   result: Schema.Types.Mixed,
 }, { versionKey: false });
 schema.index({ startedAt: -1 });

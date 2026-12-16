@@ -4,7 +4,7 @@ import type { PipelineJob, PipelineProgress, PipelineResult, PipelineMode, Pipel
 import type { AppEnv } from '../config/env.js';
 import { PipelineJobModel } from '../models/pipeline-job.model.js';
 import { AppError } from '../middleware/error.middleware.js';
-import { dailyCounts, edition, limits, providerReset } from './publication.service.js';
+import { dailyCounts, edition, limits, localBudgetAvailable, providerReset } from './publication.service.js';
 import { withPipelineLease } from './pipeline-lease.service.js';
 
 type Report = (progress: PipelineProgress) => Promise<void>;
@@ -13,7 +13,7 @@ const runningStages: PipelineJob['stage'][] = ['scraping', 'filtering', 'groupin
 export function createPipelineRunner(
   env: Pick<AppEnv, 'PIPELINE_MAX_SECONDS' | 'PIPELINE_COOLDOWN_SECONDS' | 'PIPELINE_LEASE_SECONDS' | 'PIPELINE_TIMEZONE'>,
   execute: (signal: AbortSignal, report: Report, mode: PipelineMode) => Promise<PipelineResult>,
-  dependencies: { jobs?: typeof PipelineJobModel; lease?: typeof withPipelineLease; now?: () => number; counts?: typeof dailyCounts } = {},
+  dependencies: { jobs?: typeof PipelineJobModel; lease?: typeof withPipelineLease; now?: () => number; counts?: typeof dailyCounts; budgetAvailable?: typeof localBudgetAvailable } = {},
 ) {
   const jobs = dependencies.jobs ?? PipelineJobModel;
   const lease = dependencies.lease ?? withPipelineLease;
@@ -60,9 +60,17 @@ export function createPipelineRunner(
         !latest.fallbackUsed &&
         (latest.mode ?? 'trending') === 'trending' && latest.stage === 'completed' &&
         Number(latest.result?.savedArticles ?? latest.saved) < 6;
-      const oldProvider = latest?.stage === 'failed' && latest.message?.includes('Cloudflare');
-      if (!fallback && !oldProvider && latest && latest.nextRunAt.getTime() > now()) {
-        throw new AppError(429, 'PIPELINE_COOLDOWN', 'পরের রান শুরু করতে নির্ধারিত বিরতি শেষ হওয়া পর্যন্ত অপেক্ষা করুন।');
+      if (!fallback && latest && latest.nextRunAt.getTime() > now()) {
+        // A revised local cap can resume an edition. Keep the original counter
+        // and never shorten provider backoff or a normal job cooldown.
+        const today = new Date(now());
+        const localPause = latest.stage === 'failed' &&
+          (latest.failureCode === 'AI_LOCAL_BUDGET' ||
+            (!latest.failureCode && latest.message === 'আজকের অনুবাদের সীমা শেষ হয়েছে।' &&
+              +latest.nextRunAt === +edition(today).end));
+        if (!localPause || !(await (dependencies.budgetAvailable ?? localBudgetAvailable)(today))) {
+          throw new AppError(429, 'PIPELINE_COOLDOWN', 'পরের রান শুরু করতে নির্ধারিত বিরতি শেষ হওয়া পর্যন্ত অপেক্ষা করুন।');
+        }
       }
       const id = randomUUID();
       const startedAt = new Date(Math.max(now(), (latest?.startedAt.getTime() ?? 0) + 1));
@@ -106,6 +114,7 @@ export function createPipelineRunner(
         });
         await jobs.updateOne({ _id: id }, { $set: {
           stage: timedOut ? 'timed-out' : 'failed',
+          failureCode: error instanceof AppError ? error.code : undefined,
           message: timedOut
             ? 'সময়সীমা শেষ হয়েছে। সম্পূর্ণ তৈরি হওয়া খবরগুলো পড়তে পারবেন।'
             : error instanceof AppError ? error.message : 'রান শেষ করা যায়নি। কিছুক্ষণ পরে আবার চেষ্টা করুন।',

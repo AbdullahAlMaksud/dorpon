@@ -137,7 +137,7 @@ Open the [local reader](http://localhost:3000). The backend registers the defaul
 |---|---|---|
 | API | `MONGODB_URI` | MongoDB connection string. |
 | API | `GEMINI_API_KEY` | Render only. Select an unbilled project. The backend calls `gemini-3.5-flash-lite` directly and pauses on confirmed daily provider exhaustion until Pacific midnight. |
-| API | `AI_REQUEST_INTERVAL_MS` | Default 10000. Retries and all job modes share a MongoDB budget of 25 generation requests per Dhaka day. |
+| API | `AI_REQUEST_INTERVAL_MS` | Default 10000. Retries and all job modes share a MongoDB budget of 50 generation requests per Dhaka day. |
 | API and reader | `API_SECRET` | Shared server-side secret for protected pipeline requests. |
 | API | `CORS_ORIGINS` | Comma-separated browser origins allowed by the API. |
 | API | `PIPELINE_CRON`, `PIPELINE_TIMEZONE` | Schedule for the running backend. The defaults are 07:00 in `Asia/Dhaka`. |

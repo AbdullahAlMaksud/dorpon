@@ -51,14 +51,23 @@ export async function publish(category: Section, story: Record<string, unknown>)
 const Budget = model('GeminiBudget', new Schema({
   _id: String, calls: Number,
 }, { versionKey: false }));
-export const dailyRequests = 25;
+export const dailyRequests = 50;
+export async function localBudgetAvailable(date: Date) {
+  const budget = await Budget.findById(edition(date).day).lean();
+  return (budget?.calls ?? 0) < dailyRequests;
+}
+
 export async function reserveGeminiRequest() {
+  const filter = { _id: dhaka.format(new Date()), calls: { $lt: dailyRequests } };
+  const increment = { $inc: { calls: 1 } };
   try {
-    await Budget.updateOne({ _id: dhaka.format(new Date()), calls: { $lt: dailyRequests } },
-      { $inc: { calls: 1 } }, { upsert: true });
+    await Budget.updateOne(filter, increment, { upsert: true });
   } catch (error) {
     if (!isDuplicateKey(error)) throw error;
-    throw new AppError(429, 'AI_LOCAL_BUDGET', 'আজকের অনুবাদের সীমা শেষ হয়েছে।');
+    // Concurrent first requests may race to create the same counter. A duplicate
+    // insert only means the day exists, so retry the capped increment once.
+    const result = await Budget.updateOne(filter, increment);
+    if (!result.matchedCount) throw new AppError(429, 'AI_LOCAL_BUDGET', 'আজকের অনুবাদের সীমা শেষ হয়েছে।');
   }
 }
 
