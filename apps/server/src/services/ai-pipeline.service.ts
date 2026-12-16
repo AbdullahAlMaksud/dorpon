@@ -291,6 +291,7 @@ export function createNewsPipeline(env: AppEnv) {
 
     // Reconcile and group only within each section, then apply the run-wide limit.
     let ranked: CategorizedStory[] = [];
+    let reserves: CategorizedStory[] = [];
     const alternatives: ScrapedArticle[][] = [];
     if (mode !== 'latest') await report({ stage: 'grouping' });
     for (const [category, articles] of selected) {
@@ -326,7 +327,8 @@ export function createNewsPipeline(env: AppEnv) {
         approvedNewsSource(fresh[0]!.url)?.domain === source.domain,
       )).map(({ name }) => name);
     } else {
-      ranked = await selectDailyStories(ranked, alternatives, scienceLimit, signal);
+      ranked = await selectDailyStories(ranked, alternatives, scienceLimit + 3, signal);
+      reserves = ranked.splice(scienceLimit).filter(story => !story.stored);
       result.singleSourceStories = ranked.filter(story => story.sourceCount === 1).length;
     }
     if (mode === 'latest') ranked = ranked.filter(story => !story.stored).sort((a,b) => +b.publishedDate - +a.publishedDate).slice(0, scienceLimit);
@@ -335,10 +337,11 @@ export function createNewsPipeline(env: AppEnv) {
     await report({ stage: 'translating', total: result.selectedStories });
     // Give every selected story a first attempt before retrying another publisher
     // for the same event. Otherwise a single slow story can consume the entire run.
-    const pending = ranked.map(story => ({
+    const taskFor = (story: CategorizedStory) => ({
       story,
       candidates: [...story.fresh].sort((a, b) => b.snippet.length - a.snippet.length),
-    }));
+    });
+    const pending = ranked.map(taskFor);
     while (pending.length) {
       const task = pending.shift()!;
       const { category, stored, originalSources, sourceCount, publishedDate } = task.story;
@@ -358,8 +361,19 @@ export function createNewsPipeline(env: AppEnv) {
           } catch (error) {
             if (isProviderUnavailable(error)) throw error;
             signal.throwIfAborted();
-            if (!task.candidates.length) throw error;
-            pending.push(task);
+            if (task.candidates.length) pending.push(task);
+            else {
+              const next = reserves.shift();
+              if (!next) throw error;
+              // A failed full-text fetch or rejected translation leaves this slot open.
+              // Try another already ranked event without repeating classification.
+              pending.push(taskFor(next));
+              result.singleSourceStories = (result.singleSourceStories ?? 0) +
+                Number(next.sourceCount === 1) - Number(sourceCount === 1);
+              console.warn('Replaced unavailable story', {
+                source: representative.name, code: error instanceof AppError ? error.code : 'SOURCE_UNAVAILABLE',
+              });
+            }
             continue;
           }
         }
@@ -392,7 +406,7 @@ export function createNewsPipeline(env: AppEnv) {
         if (isProviderUnavailable(error)) throw error;
         signal.throwIfAborted();
         console.error('Could not publish a selected story', {
-          errorType: error instanceof Error ? error.name : 'Unknown',
+          source: representative.name, errorType: error instanceof AppError ? error.code : error instanceof Error ? error.name : 'Unknown',
         });
         result.failedStories++;
         if (mode === 'latest') result.unavailableSources.push(representative.name);

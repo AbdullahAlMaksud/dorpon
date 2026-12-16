@@ -1,7 +1,8 @@
 import { articleBodySchema, articleContentVersion, articlePlainText, articleTextSegments, coverImageSchema } from '@dorpon/shared';
 import type { Article } from '@dorpon/shared';
 import { ArticleModel } from '../models/article.model.js';
-import { corrections, type Correction } from './edition-2026-12-12.js';
+import { december16 } from './edition-2026-12-16.js';
+import { corrections as archive, type Correction } from './edition-2026-12-12.js';
 
 type Archived = Pick<Article, 'translation' | 'coverImages'> & { body?: Article['body'] };
 
@@ -39,6 +40,7 @@ export function correctArticle(article: Archived, correction: Correction, revisi
 
 // Both reads and writes match the reviewed revision. Later edits and restarts are safe.
 export async function repairArchive() {
+  const corrections = [...archive, ...december16];
   const revisions = corrections.map(({ id, updatedAt, revisedAt }) => ({
     _id: id, updatedAt: { $in: revisedAt ? [new Date(updatedAt), new Date(revisedAt)] : [new Date(updatedAt)] },
   }));

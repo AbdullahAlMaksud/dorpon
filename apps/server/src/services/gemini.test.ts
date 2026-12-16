@@ -157,6 +157,7 @@ test('translates image text once, leaving code and links untouched', async () =>
   const ai = createGemini(env, async (_url, options) => {
     const { instruction, input, generationConfig } = inspect(options);
     const { segments } = input;
+    assert.match(instruction, /প্রথম আলোর/);
     assert.deepEqual(segments.map((s: Segment) => s.field), ['text', 'text', 'alt', 'credit']);
     return success({ title: headline + ' — গবেষণা', texts: ['বরফের সন্ধান', 'গ্রহের ছবি', 'পৃষ্ঠে বরফ', 'ছবি NASA'].map((text, id) => ({ text, id })) });
   });
@@ -180,6 +181,7 @@ test('repairs an invalid headline separately without translating the article aga
     const operation = generationConfig.responseJsonSchema.properties.texts ? 'translation' : 'headline';
     requests.push(operation);
     if (operation === 'headline') {
+      assert.match(instruction, /প্রথম আলোর/);
       assert.equal(input.lead, lead);
       return success({ title: headline + ' — গবেষণা' });
     }
@@ -238,4 +240,39 @@ test('detects repeated words on either side of an inline link', () => {
   const content = [{ text: 'প্রচলিত আইন', marks: [], href: 'https://example.org/' }, { text: 'অনুযায়ী', marks: [] }];
   finishSentences([{ type: 'paragraph', content }]);
   assert.equal(content.map(run => run.text).join(''), 'প্রচলিত আইন অনুযায়ী');
+});
+
+test('cleans spacing across linked spans and preserves decimal points, code and acronyms', () => {
+  const content = [
+    { text: 'তিনি ', marks: [] }, { text: 'বলেন ', href: 'https://example.org', marks: [] },
+    { text: ' , পরীক্ষায় ১২.৩ ডিগ্রি কমেছে .', marks: [] },
+  ];
+  const code = { text: 'নমুনা .', marks: ['code' as const] };
+  finishSentences([{ type: 'paragraph', content: [...content, code] }]);
+  assert.equal(content.map(x => x.text).join(''), 'তিনি বলেন, পরীক্ষায় ১২.৩ ডিগ্রি কমেছে।');
+  assert.equal(code.text, 'নমুনা .');
+});
+test('repairs only the failed group with its required digits and no neighbouring paragraph', async () => {
+  let calls = 0;
+  const ai = createGemini(env, async (_url, options) => {
+    const { input, instruction } = inspect(options);
+    if (++calls === 1) {
+      assert.deepEqual(input.requiredNumerals, { 0: ['12.3'], 1: [] });
+      return success({ title: headline, texts: [{ id: 0, text: 'তাপমাত্রা ১২ ডিগ্রি কমেছে।' }, { id: 1, text: 'আরও গবেষণা প্রয়োজন।' }] });
+    }
+    assert.match(instruction, /12\.3/);
+    assert.deepEqual(input.requiredNumerals, { 0: ['12.3'] });
+    assert.equal(input.next, undefined);
+    return success({ title: headline, texts: [{ id: 0, text: 'তাপমাত্রা ১২.৩ ডিগ্রি কমেছে।' }] });
+  });
+  const result = await ai.translateArticle('Cooling', ['Temperature fell by 12.3 degrees.', 'More research is needed.']
+    .map(text => ({ type: 'paragraph', content: [{ text, marks: [] }] })), signal);
+  assert.deepEqual(result.translation, ['তাপমাত্রা ১২.৩ ডিগ্রি কমেছে।', 'আরও গবেষণা প্রয়োজন।']);
+});
+test('catches a repeated linked term inside a preceding sentence', () => {
+  const sources = [paragraph('They rely on '), { ...paragraph('radiative cooling', 1), group: 0, linked: true }];
+  assert.throws(() => checkTranslation(sources, [
+    { id: 0, text: 'তাঁরা বিকিরণের মাধ্যমে তাপ কমানোর কৌশল কাজে লাগান।' },
+    { id: 1, text: 'বিকিরণের মাধ্যমে তাপ কমানোর কৌশল' },
+  ]), /repeat/);
 });

@@ -1,4 +1,4 @@
-function numerals(text: string) {
+export function numerals(text: string) {
   const normalized = text.replace(/[০-৯]/g, (digit) => String(digit.charCodeAt(0) - 0x09e6));
   return (normalized.match(/\d+(?:[,.]\d+)*/g) ?? []).map((value) => value.replaceAll(',', ''));
 }
