@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import type { Metadata } from 'next';
-import { activeCategories, categories, newsQuerySchema } from '@dorpon/shared';
+import { activeCategories, categories, newsQuerySchema, scienceTopicKeys, scienceTopics } from '@dorpon/shared';
 import { NewsFeed } from '@/components/news-feed';
 import { Button } from '@/components/ui/button';
 import { fetchNews } from '@/lib/api-client';
@@ -14,12 +14,13 @@ export const maxDuration = 120;
 
 function edition(params: Awaited<Props['searchParams']>) {
   const page = newsQuerySchema.shape.page.safeParse(Number(params.page ?? 1)).data ?? 1;
-  const category = activeCategories.find(key => key === params.category);
+  const topic = scienceTopicKeys.find(key => key === params.topic);
+  const category = topic ? 'science' : activeCategories.find(key => key === params.category);
   const sort = params.sort === 'latest' ? 'latest' as const : undefined;
   const q = newsQuerySchema.shape.q.safeParse(params.q).data || undefined;
-  const section = q ? 'অনুসন্ধান ফলাফল “' + q + '”' : category ? categories[category] : sort ? 'সর্বশেষ খবর' : undefined;
-  const name = (section ?? 'সব খবর') + (page > 1 ? ' — পাতা ' + banglaNumber.format(page) : '');
-  return { category, sort, page, q, section, name, url: siteHref(newsHref(category, page, sort, q)) };
+  const section = q ? 'অনুসন্ধান ফলাফল “' + q.replaceAll('—', '-') + '”' : topic ? scienceTopics[topic] : sort ? 'সর্বশেষ খবর' : category ? categories[category] : undefined;
+  const name = (section ?? 'সব খবর') + (page > 1 ? ' - পাতা ' + banglaNumber.format(page) : '');
+  return { category, topic, sort, page, q, section, name, url: siteHref(newsHref(category, page, sort, q, topic)) };
 }
 
 export async function generateMetadata({ searchParams }: Props): Promise<Metadata> {
@@ -35,8 +36,8 @@ export async function generateMetadata({ searchParams }: Props): Promise<Metadat
 }
 
 export default async function Home({ searchParams }: Props) {
-  const { category, page, sort, q, section, name, url } = edition(await searchParams);
-  const { articles, hasMore, limit } = await fetchNews(category, page, sort, q);
+  const { category, topic, page, sort, q, section, name, url } = edition(await searchParams);
+  const { articles, hasMore, limit } = await fetchNews(category, page, sort, q, topic);
 
   return (
     <main id="main">
@@ -56,6 +57,16 @@ export default async function Home({ searchParams }: Props) {
           },
         ],
       }} />
+      {(!category || category === 'science') && (
+        <nav className="site-container science-topics" aria-label="বিজ্ঞানের শাখা">
+          <Link href={newsHref(category, 1, sort, q)} aria-current={!topic ? 'page' : undefined}>সব বিষয়</Link>
+          {scienceTopicKeys.map(key => (
+            <Link key={key} href={newsHref('science', 1, sort, q, key)} aria-current={key === topic ? 'page' : undefined}>
+              {scienceTopics[key]}
+            </Link>
+          ))}
+        </nav>
+      )}
       <section className="site-container edition">
         {articles.length === 0 ? (
           <div className="py-14 text-center">
@@ -67,9 +78,9 @@ export default async function Home({ searchParams }: Props) {
         )}
         {(page > 1 || hasMore) && (
           <nav aria-label="খবরের পাতা" className="mt-8 flex items-center justify-center gap-4">
-            {page > 1 && <Button asChild variant="outline"><Link href={newsHref(category, page - 1, sort, q)}>আগের পাতা</Link></Button>}
+            {page > 1 && <Button asChild variant="outline"><Link href={newsHref(category, page - 1, sort, q, topic)}>আগের পাতা</Link></Button>}
             <span aria-current="page" className="border border-foreground px-4 py-2 text-sm">পাতা {banglaNumber.format(page)}</span>
-            {hasMore && page < 1000 && <Button asChild variant="outline"><Link href={newsHref(category, page + 1, sort, q)}>পরের পাতা</Link></Button>}
+            {hasMore && page < 1000 && <Button asChild variant="outline"><Link href={newsHref(category, page + 1, sort, q, topic)}>পরের পাতা</Link></Button>}
           </nav>
         )}
       </section>

@@ -8,3 +8,17 @@ export const categories = {
 
 export const categoryKeys = ['technology', 'world', 'business', 'science', 'sports'] as const;
 export type Category = (typeof categoryKeys)[number];
+
+export const scienceTopics = {
+  physics: 'পদার্থবিজ্ঞান',
+  chemistry: 'রসায়ন',
+  biology: 'জীববিজ্ঞান',
+  mathematics: 'গণিত',
+  space: 'মহাকাশ',
+  earth: 'পৃথিবী ও পরিবেশ',
+  health: 'স্বাস্থ্য',
+  archaeology: 'প্রত্নতত্ত্ব',
+  other: 'অন্যান্য বিজ্ঞান',
+} as const;
+export type ScienceTopic = keyof typeof scienceTopics;
+export const scienceTopicKeys = Object.keys(scienceTopics) as ScienceTopic[];

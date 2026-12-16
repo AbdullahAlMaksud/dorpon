@@ -14,7 +14,6 @@ const activeStages = new Set(['scraping', 'filtering', 'grouping', 'translating'
 export function VisitNewsRefresh() {
   const router = useRouter();
   const [job, setJob] = useState<PipelineJob | null>(null);
-  const [error, setError] = useState('');
   const [dismissed, setDismissed] = useState(false);
 
   useEffect(() => {
@@ -66,13 +65,15 @@ export function VisitNewsRefresh() {
       router.refresh();
     }
     void refresh().catch(() => {
-      if (!signal.aborted) setError('স্বয়ংক্রিয় আপডেটের সঙ্গে সংযোগ করা যায়নি। নতুন খবর বাটন থেকে অগ্রগতি দেখুন বা আবার চেষ্টা করুন।');
+      if (!signal.aborted) setJob(null);
     });
     return () => controller.abort();
   }, [router]);
 
-  if (dismissed || (!job && !error)) return null;
-  const running = job !== null && activeStages.has(job.stage);
+  if (dismissed || !job) return null;
+  const running = activeStages.has(job.stage);
+  const published = job.result?.insertedArticles ?? 0;
+  if (!running && (job.stage !== 'completed' || published === 0)) return null;
   const progress = job?.stage === 'translating' ? 50 + (job.total ? job.processed / job.total * 50 : 0)
     : job?.stage === 'grouping' ? 35 : job?.stage === 'filtering' ? 20 : 5;
   return <div className="site-container pt-4">
@@ -80,10 +81,8 @@ export function VisitNewsRefresh() {
       <Button variant="ghost" size="icon" aria-label="আপডেট বার্তা বন্ধ করুন" onClick={() => setDismissed(true)} className="absolute right-2 top-2"><X aria-hidden="true" /></Button>
       <AlertDescription className="text-base leading-relaxed">
         {running ? <span className="flex items-center gap-2"><Loader2 className="size-4 shrink-0 animate-spin" aria-hidden="true" />নতুন খবর সংগ্রহ ও অনুবাদ চলছে… {job.total > 0 && banglaNumber.format(job.processed) + '/' + banglaNumber.format(job.total) + 'টির কাজ শেষ। প্রকাশিত ' + banglaNumber.format(job.saved) + 'টি।'}</span>
-          : job?.stage === 'completed' ? 'স্বয়ংক্রিয় আপডেট শেষ। ' + banglaNumber.format(job.saved) + 'টি খবর পড়ার জন্য প্রস্তুত।' + (job.mode === 'trending' && job.total < 4 ? ' একাধিক পোর্টালে প্রকাশিত চারটি যোগ্য নতুন খবর পাওয়া যায়নি। বিকল্পের জন্য নতুন খবর বাটন খুলুন।' : '')
-          : job?.message}
+          : 'নতুন প্রকাশিত খবর ' + banglaNumber.format(published) + 'টি।'}
         {running && <Progress value={progress} aria-label="স্বয়ংক্রিয় খবর তৈরির অগ্রগতি" className="mt-3 h-1" />}
-        {error && <p className="mt-2">{error}</p>}
       </AlertDescription>
     </Alert>
   </div>;

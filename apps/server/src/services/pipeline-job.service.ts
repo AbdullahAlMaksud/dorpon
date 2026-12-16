@@ -10,13 +10,14 @@ type Report = (progress: PipelineProgress) => Promise<void>;
 const runningStages: PipelineJob['stage'][] = ['scraping', 'filtering', 'grouping', 'translating'];
 
 export function createPipelineRunner(
-  env: Pick<AppEnv, 'PIPELINE_MAX_SECONDS' | 'PIPELINE_COOLDOWN_SECONDS' | 'PIPELINE_LEASE_SECONDS'>,
+  env: Pick<AppEnv, 'PIPELINE_MAX_SECONDS' | 'PIPELINE_COOLDOWN_SECONDS' | 'PIPELINE_LEASE_SECONDS' | 'PIPELINE_TIMEZONE'>,
   execute: (signal: AbortSignal, report: Report, mode: PipelineMode) => Promise<PipelineResult>,
   dependencies: { jobs?: typeof PipelineJobModel; lease?: typeof withPipelineLease; now?: () => number } = {},
 ) {
   const jobs = dependencies.jobs ?? PipelineJobModel;
   const lease = dependencies.lease ?? withPipelineLease;
   const now = dependencies.now ?? Date.now;
+  const localDay = new Intl.DateTimeFormat('en-CA', { timeZone: env.PIPELINE_TIMEZONE, dateStyle: 'short' });
   const shutdown = new AbortController();
   let active: Promise<PipelineResult> | undefined;
 
@@ -47,9 +48,15 @@ export function createPipelineRunner(
     const started = new Promise<PipelineJob>((resolve, reject) => { ready = resolve; rejectReady = reject; });
     const work = lease(env.PIPELINE_LEASE_SECONDS, shutdown.signal, async (leaseSignal) => {
       // Check inside the shared MongoDB lease so visitors across instances cannot race.
-      if (onlyIfStale && await jobs.exists({
-        stage: 'completed', startedAt: { $gt: new Date(now() - 24 * 60 * 60 * 1000) },
-      })) throw new AppError(409, 'PIPELINE_FRESH', 'গত ২৪ ঘণ্টায় খবর হালনাগাদ করা হয়েছে।');
+      if (onlyIfStale) {
+        // Empty runs, metadata updates and reused translations do not publish new stories.
+        const published = await jobs.findOne({
+          stage: 'completed', 'result.insertedArticles': { $gt: 0 },
+        }).sort({ startedAt: -1 }).lean();
+        if (published && localDay.format(published.startedAt) === localDay.format(now())) {
+          throw new AppError(409, 'PIPELINE_FRESH', 'আজ নতুন খবর প্রকাশিত হয়েছে।');
+        }
+      }
       const latest = await jobs.findOne().sort({ startedAt: -1 }).lean();
       const fallback = latest !== null && request.mode === 'latest' && latest._id === request.parentJobId &&
         !latest.fallbackUsed &&
@@ -88,6 +95,10 @@ export function createPipelineRunner(
         return result;
       } catch (error) {
         const timedOut = deadline.aborted;
+        console.error('News job failed', {
+          id, timedOut, errorType: error instanceof AppError ? error.code : error instanceof Error ? error.name : 'Unknown',
+          message: error instanceof AppError ? error.message : undefined,
+        });
         await jobs.updateOne({ _id: id }, { $set: {
           stage: timedOut ? 'timed-out' : 'failed',
           message: timedOut

@@ -15,6 +15,7 @@ export const pipelineResultSchema = z.object({
   activeSources: z.number(),
   failedSources: z.array(z.string()),
   selectedStories: z.number(),
+  singleSourceStories: z.number().int().nonnegative().optional(),
   savedArticles: z.number(),
   insertedArticles: z.number(),
   updatedArticles: z.number(),

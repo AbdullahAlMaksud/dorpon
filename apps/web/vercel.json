@@ -4,5 +4,6 @@
   "buildCommand": "cd ../.. && pnpm exec turbo run build --filter=./apps/web",
   "installCommand": "cd ../.. && pnpm install --frozen-lockfile",
   "regions": ["sin1"],
+  "crons": [{ "path": "/api/news-refresh", "schedule": "0 1 * * *" }],
   "fluid": true
 }

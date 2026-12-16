@@ -14,9 +14,9 @@ type RecordJob = Omit<PipelineJob, 'id' | 'startedAt' | 'deadlineAt' | 'nextRunA
 };
 const day = 24 * 60 * 60 * 1000;
 const result: PipelineResult = {
-  scrapedArticles: 0, activeSources: 6, failedSources: [], selectedStories: 0,
-  savedArticles: 0, insertedArticles: 0, updatedArticles: 0, unchangedArticles: 0,
-  failedStories: 0, excludedArticles: 0, articleIds: [], unavailableSources: [],
+  scrapedArticles: 2, activeSources: 6, failedSources: [], selectedStories: 1,
+  savedArticles: 1, insertedArticles: 1, updatedArticles: 0, unchangedArticles: 0,
+  failedStories: 0, excludedArticles: 0, articleIds: ['new'], unavailableSources: [],
 };
 
 function harness() {
@@ -31,20 +31,17 @@ function harness() {
     if (typeof filter.stage === 'string' && row.stage !== filter.stage) return false;
     if (filter.stage && typeof filter.stage === 'object' && '$in' in filter.stage &&
       !(filter.stage.$in as string[]).includes(row.stage)) return false;
-    if (filter.startedAt && row.startedAt <= (filter.startedAt as { $gt: Date }).$gt) return false;
+    if (filter['result.insertedArticles'] && !(Number(row.result?.insertedArticles) > 0)) return false;
     return true;
   }
   const store = {
     findOne(filter: Record<string, unknown> = {}) {
       return { sort() { return this; }, async lean() {
+        if (failReads) throw new Error('Database unavailable');
         return structuredClone(records.filter((row) => matches(row, filter)).sort((a, b) => +b.startedAt - +a.startedAt)[0] ?? null);
       } };
     },
     findById(id: string) { return { lean: async () => structuredClone(records.find((row) => row._id === id) ?? null) }; },
-    async exists(filter: Record<string, unknown>) {
-      if (failReads) throw new Error('Database unavailable');
-      return records.some((row) => matches(row, filter)) ? { _id: 'present' } : null;
-    },
     async create(input: Partial<RecordJob>) {
       const row = { processed: 0, total: 0, saved: 0, articleIds: [], fallbackUsed: false, ...input } as RecordJob;
       records.push(row);
@@ -62,7 +59,7 @@ function harness() {
     try { return await run(signal); } finally { leased = false; }
   };
   function runner() {
-    return createPipelineRunner({ PIPELINE_MAX_SECONDS: 600, PIPELINE_COOLDOWN_SECONDS: 300, PIPELINE_LEASE_SECONDS: 300 },
+    return createPipelineRunner({ PIPELINE_MAX_SECONDS: 600, PIPELINE_COOLDOWN_SECONDS: 300, PIPELINE_LEASE_SECONDS: 300, PIPELINE_TIMEZONE: 'Asia/Dhaka' },
       async () => { executions++; await work(); return result; }, {
         // The test double implements the Mongo operations this runner uses; no database or AI is contacted.
         jobs: store as unknown as typeof PipelineJobModel, lease, now: () => clock,
@@ -73,7 +70,7 @@ function harness() {
       _id: '00000000-0000-4000-8000-' + String(records.length + 1).padStart(12, '0'),
       mode: 'latest', fallbackUsed: false, stage, startedAt: new Date(clock - age),
       deadlineAt: new Date(clock - age + 600000), nextRunAt: new Date(clock + cooldown),
-      processed: 0, total: 0, saved: 0, articleIds: [], ...(stage === 'completed' ? { result } : {}),
+      processed: 0, total: 0, saved: 0, articleIds: [], ...(stage === 'completed' ? { result: { ...result } } : {}),
     });
   }
   return { records, runner, seed, executions: () => executions,
@@ -81,22 +78,40 @@ function harness() {
     failReads: () => { failReads = true; } };
 }
 
-test('a successful run within 24 hours suppresses automatic AI work, even after a later failure', async () => {
-  const h = harness(); h.seed(day - 1); h.seed(60000, 'failed');
+test('a publication today suppresses automatic AI work even after a later failure', async () => {
+  const h = harness(); h.seed(3600000); h.seed(60000, 'failed');
   const runner = h.runner();
   assert.equal((await runner.ensureFresh()).reason, 'fresh');
   assert.equal(h.executions(), 0); assert.equal(h.records.length, 2);
   await runner.stop();
 });
 
-test('the 24-hour boundary starts a background trending run', async () => {
-  const h = harness(); h.seed(day);
+test('yesterday’s late run does not block a new Dhaka day even on the same UTC date', async () => {
+  const h = harness(); h.advance(day * 0.75); h.seed(3600000);
   const runner = h.runner(); const refresh = await runner.ensureFresh();
   assert.equal(refresh.started, true); assert.equal(refresh.job?.mode, 'trending');
   await setImmediate();
   assert.equal(h.executions(), 1); assert.equal(h.records.length, 2);
   assert.equal((await runner.status())?.stage, 'completed');
   await runner.stop();
+});
+
+test('empty, reused and metadata-only runs allow another attempt after cooldown', async () => {
+  for (const kind of ['empty', 'reused', 'updated']) {
+    const h = harness(); h.seed(60000, 'completed', 60000);
+    const row = h.records[0]!;
+    row.saved = kind === 'empty' ? 0 : 1;
+    row.result = { ...result, insertedArticles: 0, savedArticles: Number(kind === 'updated'),
+      unchangedArticles: Number(kind === 'reused'), updatedArticles: Number(kind === 'updated'),
+      articleIds: row.saved ? ['old'] : [] };
+    const runner = h.runner();
+    assert.equal((await runner.ensureFresh()).reason, 'cooldown');
+    h.advance(60001);
+    assert.equal((await runner.ensureFresh()).reason, 'started');
+    await setImmediate();
+    assert.equal((await runner.ensureFresh()).reason, 'fresh');
+    await runner.stop();
+  }
 });
 
 test('simultaneous visitors across runner instances create just one job, then reuse its freshness', async () => {

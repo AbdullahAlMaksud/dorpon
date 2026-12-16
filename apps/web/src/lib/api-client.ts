@@ -1,6 +1,6 @@
 import 'server-only';
 import { articleSchema, newsListSchema } from '@dorpon/shared';
-import type { Category } from '@dorpon/shared';
+import type { Category, ScienceTopic } from '@dorpon/shared';
 import type { ZodType } from 'zod';
 
 export function apiUrl(path: string) {
@@ -29,12 +29,13 @@ export async function fetchSitemapNews(page: number) {
   return news;
 }
 
-export async function fetchNews(category: Category | undefined, page: number, sort?: 'latest' | 'ranked', q?: string) {
+export async function fetchNews(category: Category | undefined, page: number, sort?: 'latest' | 'ranked', q?: string, topic?: ScienceTopic) {
   const limit = sort === 'latest' || q ? 50 : 13;
   const params = new URLSearchParams({ page: String(page), limit: String(limit) });
   if (q) params.set('q', q);
   if (sort) params.set('sort', sort);
   if (category) params.set('category', category);
+  if (topic) params.set('topic', topic);
   const news = await read('/api/v1/news?' + params, newsListSchema);
   if (!news) throw new Error('The news listing is unavailable');
   // Older API instances return ranked pages and ignore the new query parameters.

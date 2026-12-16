@@ -27,7 +27,7 @@ function CollectionDialog() {
           <DialogDescription className="text-base">অনুমোদিত সংবাদমাধ্যম থেকে প্রতিবেদন সংগ্রহ ও বাংলায় অনুবাদ করুন।</DialogDescription>
         </DialogHeader>
         <p className="bg-muted px-5 py-4 text-base leading-relaxed sm:px-6">
-          গত ২৪ ঘণ্টায় খবর সংগ্রহ না হলে প্রথম ভিজিটেই কাজ শুরু হয়। নতুন খবর আনতে কয়েক মিনিট লাগতে পারে। এই উইন্ডো বন্ধ করলেও কাজ চলবে।
+          আজ নতুন খবর প্রকাশ না হলে সাইটে এলে স্বয়ংক্রিয়ভাবে চেষ্টা করা হয়। নতুন খবর আনতে কয়েক মিনিট লাগতে পারে। এই উইন্ডো বন্ধ করলেও কাজ চলবে।
         </p>
         {open && <PipelinePanel onArticleOpen={() => setOpen(false)} />}
       </DialogContent>

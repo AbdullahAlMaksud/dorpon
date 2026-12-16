@@ -10,7 +10,7 @@ export function Header() {
     <header id="top" className="site-container paper-header">
       <div className="masthead">
         <EditionDate />
-        <Link href="/" aria-label={siteName + ' — প্রথম পাতা'} className="brand-wordmark">
+        <Link href="/" aria-label={siteName + ' - প্রথম পাতা'} className="brand-wordmark">
           <img src="/brand/logo-lockup.svg" alt={siteName} width={228} height={115} />
         </Link>
         <div className="reader-tools">

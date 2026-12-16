@@ -53,8 +53,8 @@ export function PipelinePanel({ onArticleOpen }: { onArticleOpen?: () => void })
           saved.current = next.saved;
           router.refresh();
         }
-      } catch (error) {
-        if (!cancelled) setMessage(error instanceof Error ? error.message : 'সংযোগ করা যায়নি।');
+      } catch {
+        if (!cancelled) setMessage('এখন অগ্রগতি দেখা যাচ্ছে না। একটু পরে আবার চেষ্টা করুন।');
       } finally {
         if (!cancelled) timer = setTimeout(poll, 2500);
       }
@@ -83,8 +83,8 @@ export function PipelinePanel({ onArticleOpen }: { onArticleOpen?: () => void })
       saved.current = 0;
       setJob(next);
       setArticles([]);
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'রান শুরু করা যায়নি।');
+    } catch {
+      setMessage('এখন নতুন খবর সংগ্রহ শুরু করা যায়নি। একটু পরে আবার চেষ্টা করুন।');
     } finally {
       setBusy(false);
     }
@@ -101,7 +101,7 @@ export function PipelinePanel({ onArticleOpen }: { onArticleOpen?: () => void })
           <div>
             <h2 className="text-xl font-semibold">নতুন খবর আনুন</h2>
             <p className="mt-2 max-w-2xl text-base leading-relaxed text-muted-foreground">
-              গত ২৪ ঘণ্টায় একাধিক সংবাদমাধ্যমে প্রকাশিত সর্বোচ্চ ৪টি খবর, সম্পূর্ণ বাংলায়।
+              গত ২৪ ঘণ্টার সর্বোচ্চ ৪টি খবর। একাধিক সংবাদমাধ্যমে একই নতুন খবর না মিললে নতুন আবিষ্কার বা জনপ্রিয় বিজ্ঞান প্রতিবেদন বাছাই করা হয়।
             </p>
           </div>
           <Button type="button" onClick={() => void start()}
@@ -133,19 +133,18 @@ export function PipelinePanel({ onArticleOpen }: { onArticleOpen?: () => void })
                 ? banglaNumber.format(job.processed) + '/' + banglaNumber.format(job.total) + 'টি খবরের কাজ শেষ। অনুবাদ চলছে…'
                 : 'ধাপে ধাপে কাজ চলছে। প্রস্তুত হলেই খবরগুলো নিচে দেখা যাবে।')}
               {job.stage === 'completed' && job.mode === 'trending' && (
-                job.total < 4
-                  ? 'একাধিক পোর্টালে প্রকাশিত ৪টি যোগ্য নতুন খবর পাওয়া যায়নি। পাওয়া গেছে ' + banglaNumber.format(job.total) +
-                    'টি, প্রস্তুত হয়েছে ' + banglaNumber.format(job.saved) + 'টি।'
-                  : banglaNumber.format(job.saved) + 'টি খবর প্রস্তুত।' +
-                    (job.saved < 4 ? ' কিছু প্রতিবেদনের পূর্ণ লেখা সংগ্রহ বা অনুবাদ করা যায়নি।' : ' নিচের তালিকায় পড়ুন।')
+                (job.result?.singleSourceStories ? 'একাধিক উৎসে নতুন খবর না মেলায় আবিষ্কার বা জনপ্রিয়তার ভিত্তিতে বাছাই করা হয়েছে। ' : '') +
+                (job.total === 0 ? 'এবার অনুবাদের উপযোগী নতুন খবর পাওয়া যায়নি।'
+                  : banglaNumber.format(job.total) + 'টি খবরের মধ্যে ' + banglaNumber.format(job.saved) + 'টি প্রস্তুত।')
               )}
               {job.stage === 'completed' && job.mode === 'latest' && (
                 banglaNumber.format(job.saved) + 'টি সর্বশেষ খবর পড়ার জন্য প্রস্তুত।' +
                 (job.saved < 6 ? ' ছয়টি পোর্টালের সবগুলো থেকে সম্পূর্ণ খবর প্রস্তুত করা যায়নি।' : '') +
                 ((job.result?.unchangedArticles ?? 0) > 0 ? ' আগে অনুবাদ করা খবরও এই তালিকায় আছে।' : '')
               )}
-              {(job.stage === 'failed' || job.stage === 'timed-out') && (job.message === 'সার্ভার বন্ধ হচ্ছে।'
-                ? 'সার্ভার পুনরায় চালু করার সময় সংগ্রহ থেমে গেছে। আবার চেষ্টা করুন।' : job.message)}
+              {(job.stage === 'failed' || job.stage === 'timed-out') && (job.saved
+                ? banglaNumber.format(job.saved) + 'টি খবর প্রস্তুত। বাকি খবরগুলো এখন আনা যায়নি।'
+                : 'এখন নতুন খবর আনা যায়নি। একটু পরে আবার চেষ্টা করুন।')}
             </div>
 
             {fallbackAvailable && (

@@ -1,4 +1,4 @@
-import { categoryKeys } from '@dorpon/shared';
+import { categoryKeys, scienceTopicKeys } from '@dorpon/shared';
 import { Schema, model } from 'mongoose';
 
 const originalSource = new Schema({
@@ -19,12 +19,13 @@ const schema = new Schema({
   }, { _id: false })], default: [] },
   translatedSource: { type: originalSource, required: false },
   category: { type: String, enum: categoryKeys, required: true },
+  topic: { type: String, enum: scienceTopicKeys },
   sourceCount: { type: Number, required: true, min: 1 },
   originalSources: { type: [originalSource], required: true },
   publishedDate: { type: Date, required: true },
   evidenceTitle: { type: String, required: true },
   evidenceSnippet: { type: String, default: '' },
-  selectionMode: { type: String, enum: ['trending', 'latest'], default: 'trending' },
+  selectionMode: { type: String, enum: ['trending', 'latest', 'discovery', 'popular'], default: 'trending' },
 }, { timestamps: true });
 
 schema.index({ 'translatedSource.url': 1 }, {
@@ -35,5 +36,6 @@ schema.index({ 'originalSources.url': 1 });
 schema.index({ publishedDate: -1 });
 schema.index({ sourceCount: -1, publishedDate: -1, _id: -1 });
 schema.index({ category: 1, sourceCount: -1, publishedDate: -1, _id: -1 });
+schema.index({ category: 1, topic: 1, publishedDate: -1 });
 
 export const ArticleModel = model('Article', schema);

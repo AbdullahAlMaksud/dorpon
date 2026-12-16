@@ -17,11 +17,11 @@ test('sends the schema and credentials to the account-scoped Workers AI endpoint
     const payload = JSON.parse(String(options?.body));
     assert.equal(payload.response_format.type, 'json_schema');
     assert.equal(payload.model, '@cf/google/gemma-4-26b-a4b-it');
-    assert.deepEqual(payload.response_format.json_schema.schema.required, ['ids']);
+    assert.deepEqual(payload.response_format.json_schema.schema.required, ['articles']);
     assert.equal(JSON.parse(payload.messages[1].content)[0].id, 0);
-    return success({ ids: [0] });
+    return success({ articles: [{ id: 0, topic: 'physics', discovery: true }] });
   });
-  assert.deepEqual(await ai.selectArticles('science', [story], signal), [0]);
+  assert.deepEqual(await ai.classifyScience([story], signal), [{ id: 0, topic: 'physics', discovery: true }]);
 });
 
 test('filters other sections without applying science criteria', async () => {
@@ -61,13 +61,39 @@ test('accepts serialized JSON groups', async () => {
   assert.deepEqual(await ai.group([story, story], signal), [[1, 0]]);
 });
 
+test('keeps unmatched stories separate and accepts an empty set of matches', async () => {
+  const inputs = [story, story, story, story];
+  const ai = createWorkersAI(env, async () => success({ groups: [[1, 3]] }));
+  assert.deepEqual(await ai.group(inputs, signal), [[1, 3], [0], [2]]);
+  const none = createWorkersAI(env, async () => success({ groups: [] }));
+  assert.deepEqual(await none.group(inputs, signal), [[0], [1], [2], [3]]);
+});
+
+test('rejects overlapping groups and sends the actual ID constraint on retry', async () => {
+  let calls = 0;
+  const ai = createWorkersAI(env, async (_url, options) => {
+    if (++calls === 1) return success({ groups: [[0, 1], [1, 2]] });
+    assert.match(JSON.parse(String(options?.body)).messages[0].content, /0 to 2 at most once/);
+    return success({ groups: [[0, 1]] });
+  });
+  assert.deepEqual(await ai.group([story, story, story], signal), [[0, 1], [2]]);
+  assert.equal(calls, 2);
+});
+
+test('validates structured filter output and selects each article only once', async () => {
+  const ai = createWorkersAI(env, async () => Response.json({
+    choices: [{ finish_reason: 'stop', message: { content: { ids: [1, 1, 0] } } }],
+  }));
+  assert.deepEqual(await ai.selectArticles('sports', [story, story], signal), [1, 0]);
+});
+
 test('stops immediately when Cloudflare reports exhausted daily quota', async () => {
   let calls = 0;
   const ai = createWorkersAI(env, async () => {
     calls++;
     return Response.json({ success: false, errors: [{ code: 3036 }] }, { status: 429 });
   });
-  await assert.rejects(ai.selectArticles('science', [story], signal), { code: 'AI_QUOTA_EXHAUSTED' });
+  await assert.rejects(ai.classifyScience([story], signal), { code: 'AI_QUOTA_EXHAUSTED' });
   assert.equal(calls, 1);
 });
 
@@ -125,13 +151,14 @@ test('translates image text once, leaving code and links untouched', async () =>
     const { messages } = JSON.parse(String(options?.body));
     const { segments } = JSON.parse(messages[1].content);
     assert.deepEqual(segments.map((s: Segment) => s.field), ['text', 'text', 'alt', 'credit']);
-    return success({ title: headline, texts: ['বরফের সন্ধান', 'গ্রহের ছবি', 'পৃষ্ঠে বরফ', 'ছবি NASA'].map((text, id) => ({ text, id })) });
+    return success({ title: headline + ' — গবেষণা', texts: ['বরফের সন্ধান', 'গ্রহের ছবি', 'পৃষ্ঠে বরফ', 'ছবি NASA'].map((text, id) => ({ text, id })) });
   });
   const result = await ai.translateArticle('Ice', [
     { type: 'heading', level: 2, content: [{ text: 'Finding ice', marks: [], href: src }] },
     { type: 'image', src, alt, caption: [{ text: 'Image of planet', marks: [] }] },
     { type: 'code', text: 'var x = 5' },
   ], signal, [{ src, alt, credit: 'Image by NASA' }]);
+  assert.equal(result.title, headline + ' - গবেষণা');
   assert.deepEqual(result.coverImages, [{ src, alt: 'পৃষ্ঠে বরফ', credit: 'ছবি NASA' }]);
   assert.equal(result.body[1]?.type === 'image' && result.body[1].alt, 'পৃষ্ঠে বরফ');
   assert.deepEqual(result.translation, ['বরফের সন্ধান', 'গ্রহের ছবি', 'var x = 5']);
@@ -147,7 +174,7 @@ test('repairs an invalid headline separately without translating the article aga
     requests.push(operation);
     if (operation === 'headline') {
       assert.equal(JSON.parse(messages[1].content).lead, lead);
-      return success({ title: headline });
+      return success({ title: headline + ' — গবেষণা' });
     }
     return success({ title: 'গ্রহে বরফ', texts: [{ id: 0, text: lead }] });
   });
@@ -155,7 +182,7 @@ test('repairs an invalid headline separately without translating the article aga
     { type: 'paragraph', content: [{ text: 'Researchers found evidence of ice on the surface of the planet.', marks: [] }] },
   ], signal);
   assert.deepEqual(requests, ['translation', 'headline']);
-  assert.equal(result.title, headline);
+  assert.equal(result.title, headline + ' - গবেষণা');
   assert.deepEqual(result.translation, [lead]);
 });
 

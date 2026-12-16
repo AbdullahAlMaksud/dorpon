@@ -8,6 +8,7 @@ type NewsRow = {
   title: string;
   summary: string[];
   category: string;
+  topic?: NewsQuery['topic'] | null;
   sourceCount: number;
   publishedDate: Date;
   updatedAt?: Date;
@@ -33,6 +34,7 @@ function toPreview(article: NewsRow) {
     title: article.title,
     excerpt,
     category: article.category,
+    topic: article.topic ?? undefined,
     sourceCount: article.sourceCount,
     publishedDate: article.publishedDate.toISOString(),
     modifiedDate: article.updatedAt?.toISOString(),
@@ -40,11 +42,12 @@ function toPreview(article: NewsRow) {
   });
 }
 
-async function rankedRows({ category, limit, page, q, sort }: NewsQuery) {
+async function rankedRows({ category, topic, limit, page, q, sort }: NewsQuery) {
   const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000);
   // Current coverage leads the feed. Older coverage remains available in the archive.
   const filter = {
     category: { $in: activeCategories.filter((key) => !category || key === category) },
+    ...(topic ? { topic } : {}),
     'translation.0': { $exists: true },
     'translatedSource.url': { $regex: approvedArticlePattern, $options: 'i' },
     ...(q ? { $expr: { $gte: [{ $indexOfCP: ['$title', { $literal: q }] }, 0] } } : {}),
@@ -62,12 +65,12 @@ async function rankedRows({ category, limit, page, q, sort }: NewsQuery) {
         in: { $toLower: { $arrayElemAt: ['$$publisher.captures', 0] } },
       } },
     } }, []] } } } },
-    { $match: { $or: [{ sourceCount: { $gte: 2 } }, { selectionMode: 'latest', sourceCount: { $gte: 1 } }] } },
+    { $match: { $or: [{ sourceCount: { $gte: 2 } }, { selectionMode: { $in: ['latest', 'discovery', 'popular'] }, sourceCount: { $gte: 1 } }] } },
     { $addFields: { current: { $gte: ['$publishedDate', cutoff] } } },
     { $sort: sort === 'latest' ? { publishedDate: -1, _id: -1 } : { current: -1, sourceCount: -1, publishedDate: -1, _id: -1 } },
     { $skip: (page - 1) * limit },
     { $limit: limit + 1 },
-    { $project: { title: 1, summary: 1, category: 1, sourceCount: 1, publishedDate: 1, updatedAt: 1, originalSources: 1, translation: 1, translatedSource: 1, coverImages: 1, body: 1 } },
+    { $project: { title: 1, summary: 1, category: 1, topic: 1, sourceCount: 1, publishedDate: 1, updatedAt: 1, originalSources: 1, translation: 1, translatedSource: 1, coverImages: 1, body: 1 } },
   ]);
 }
 
@@ -97,7 +100,7 @@ export async function findArticle(id: string) {
   }
   const originalSources = article.originalSources.filter(({ url }) => approvedNewsSource(url));
   const sourceCount = new Set(originalSources.map(({ url }) => approvedNewsSource(url)?.domain)).size;
-  if (sourceCount < 1 || (sourceCount < 2 && article.selectionMode !== 'latest')) {
+  if (sourceCount < 1 || (sourceCount < 2 && !['latest', 'discovery', 'popular'].includes(article.selectionMode))) {
     throw new AppError(404, 'ARTICLE_NOT_FOUND', 'Article not found');
   }
   return toArticle({ ...article, originalSources, sourceCount });

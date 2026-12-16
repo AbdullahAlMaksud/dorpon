@@ -1,9 +1,10 @@
 import { z } from 'zod';
-import { categoryKeys } from '../constants/categories.js';
+import { categoryKeys, scienceTopicKeys } from '../constants/categories.js';
 import { originalSourceSchema } from './source.schema.js';
 import { articleBodySchema } from './article-body.schema.js';
 
 export const categorySchema = z.enum(categoryKeys);
+export const scienceTopicSchema = z.enum(scienceTopicKeys);
 export const articleIdSchema = z.string().regex(/^[a-f\d]{24}$/i);
 const banglaText = z.string().trim().regex(/[\u0980-\u09ff]/u, 'Text must contain Bangla');
 
@@ -19,7 +20,7 @@ export const coverImageSchema = z.object({
 export type CoverImage = z.infer<typeof coverImageSchema>;
 
 export const banglaStorySchema = z.strictObject({
-  title: banglaText.min(8).max(180),
+  title: banglaText.min(8).max(180).overwrite(title => title.replaceAll('—', '-')),
   summary: z.array(z.string().trim().min(1).max(60000)).min(1).max(1500),
   category: categorySchema,
 });
@@ -35,6 +36,7 @@ export const articlePreviewSchema = z.object({
   title: banglaStorySchema.shape.title,
   excerpt: banglaText.min(1).max(320),
   category: categorySchema,
+  topic: scienceTopicSchema.optional(),
   sourceCount: z.number().int().min(1),
   publishedDate: z.iso.datetime(),
   modifiedDate: z.iso.datetime().optional(),
@@ -55,6 +57,7 @@ export const translatedParagraphsSchema = z.strictObject({
 
 export const newsQuerySchema = z.object({
   category: categorySchema.optional(),
+  topic: scienceTopicSchema.optional(),
   sort: z.enum(['latest', 'ranked']).optional(),
   q: z.string().trim().max(100).optional(),
   limit: z.number().int().min(1).max(50).default(24),

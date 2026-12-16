@@ -2,9 +2,9 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { cache } from 'react';
-import { categories, articleIdSchema, looksUntranslated } from '@dorpon/shared';
+import { categories, scienceTopics, articleIdSchema, looksUntranslated } from '@dorpon/shared';
 import { fetchArticle } from '@/lib/api-client';
-import { banglaNumber, formatNewsDate } from '@/lib/news-format';
+import { banglaNumber, formatNewsDate, newsHref } from '@/lib/news-format';
 import { Button } from '@/components/ui/button';
 import { SaveButton } from '@/components/saved-stories';
 import { Separator } from '@/components/ui/separator';
@@ -80,7 +80,9 @@ export default async function ArticlePage({ params }: Props) {
       <article>
         <header>
           <div className="story-meta">
-            <Link className="section-tag" href={'/?category=' + article.category}>{categories[article.category]}</Link>
+            <Link className="section-tag" href={newsHref(article.category, 1, undefined, undefined, article.topic)}>
+              {article.topic ? scienceTopics[article.topic] : categories[article.category]}
+            </Link>
             <time dateTime={article.publishedDate}>{formatNewsDate(article.publishedDate)}</time>
             <span>{banglaNumber.format(article.sourceCount)}টি সংবাদসূত্র</span>
             <SaveButton id={article.id} title={article.title} />

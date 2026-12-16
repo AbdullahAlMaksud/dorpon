@@ -1,4 +1,5 @@
 import { repairArchive } from './migrations/repair-archive.js';
+import { classifyArchive } from './migrations/science-topics.js';
 import { serve } from '@hono/node-server';
 import { createApp } from './app.js';
 import { connectDatabase, databaseStartupHint, disconnectDatabase } from './config/db.js';
@@ -12,6 +13,7 @@ async function main() {
   await connectDatabase(env.MONGODB_URI);
   await seedDefaultSources();
   await repairArchive();
+  await classifyArchive();
 
   const pipeline = createNewsPipeline(env);
   const app = createApp(env, pipeline);

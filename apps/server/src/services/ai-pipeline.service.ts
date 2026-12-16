@@ -8,7 +8,7 @@ import { ArticleModel } from '../models/article.model.js';
 import { createWorkersAI } from './workers-ai.service.js';
 import type { GroupingEvidence } from './workers-ai.service.js';
 import { createPipelineRunner } from './pipeline-job.service.js';
-import { scrapeRecentArticles } from './scraper.service.js';
+import { addPopularityRanks, scrapeRecentArticles } from './scraper.service.js';
 import type { ScrapedArticle } from './scraper.service.js';
 import { readArticlePage } from './article-content.service.js';
 
@@ -137,10 +137,38 @@ function rankGroups(groups: Evidence[][], storedUrls: Map<string, number>, topLi
     const publishedDate = new Date(Math.max(stored?.publishedDate.getTime() ?? 0, ...fresh.map((item) => item.publishedDate.getTime())));
     return [{ fresh, stored, originalSources, sourceCount, publishedDate }];
   }).sort((a, b) =>
+    Number(Boolean(a.stored)) - Number(Boolean(b.stored)) ||
     b.sourceCount - a.sourceCount ||
     b.publishedDate.getTime() - a.publishedDate.getTime() ||
     a.fresh[0]!.url.localeCompare(b.fresh[0]!.url),
   ).slice(0, Math.min(topLimit, 4));
+}
+
+function rankScienceAlternatives(groups: ScrapedArticle[][], limit: number): SelectedStory[] {
+  const priority = (a: ScrapedArticle, b: ScrapedArticle) =>
+    Number(!!b.discovery) - Number(!!a.discovery) ||
+    (b.views ?? 0) - (a.views ?? 0) ||
+    (a.popularityRank ?? Infinity) - (b.popularityRank ?? Infinity) ||
+    +b.publishedDate - +a.publishedDate || a.url.localeCompare(b.url);
+  return groups.flatMap(group => {
+    const article = group.filter(item => item.discovery || item.views || item.popularityRank).sort(priority)[0];
+    if (!article) return [];
+    return [{
+      fresh: [article], stored: undefined, originalSources: [{ name: article.name, url: article.url }],
+      sourceCount: 1, publishedDate: article.publishedDate,
+    }];
+  }).sort((a, b) => priority(a.fresh[0]!, b.fresh[0]!)).slice(0, limit);
+}
+
+type CategorizedStory = SelectedStory & { category: Category };
+
+export async function selectDailyStories(ranked: CategorizedStory[], alternatives: ScrapedArticle[][], limit: number, signal: AbortSignal) {
+  ranked.sort((a, b) => Number(Boolean(a.stored)) - Number(Boolean(b.stored)) ||
+    b.sourceCount - a.sourceCount || +b.publishedDate - +a.publishedDate);
+  if (ranked.some(story => !story.stored) || !alternatives.length) return ranked.slice(0, limit);
+  await addPopularityRanks(alternatives.flat(), signal);
+  const fallback = rankScienceAlternatives(alternatives, limit);
+  return [...fallback.map(story => ({ ...story, category: 'science' as const })), ...ranked].slice(0, limit);
 }
 
 export function createNewsPipeline(env: AppEnv) {
@@ -195,11 +223,17 @@ export function createNewsPipeline(env: AppEnv) {
     for (const category of activeCategories) {
       const candidates = scrape.articles.filter(({ url }) => approvedNewsSource(url)?.category === category);
       const articles: ScrapedArticle[] = [];
-      for (const batch of batches(candidates, 48)) {
-        const ids = await ai.selectArticles(category, batch.map((item) => ({
+      for (const batch of batches(candidates, 20)) {
+        const evidence = batch.map((item) => ({
           title: item.title.slice(0, 300), snippet: item.snippet.slice(0, 360), date: item.publishedDate.toISOString(),
-        })), signal);
-        articles.push(...ids.map((id) => batch[id]!));
+        }));
+        if (category === 'science') {
+          const classified = await ai.classifyScience(evidence, signal);
+          articles.push(...classified.map(({ id, topic, discovery }) => ({ ...batch[id]!, topic, discovery })));
+        } else {
+          const ids = await ai.selectArticles(category, evidence, signal);
+          articles.push(...ids.map((id) => batch[id]!));
+        }
       }
       result.excludedArticles += candidates.length - articles.length;
       if (articles.length) selected.set(category, articles);
@@ -210,7 +244,8 @@ export function createNewsPipeline(env: AppEnv) {
     }
 
     // Reconcile and group only within each section, then apply the run-wide limit.
-    let ranked: (SelectedStory & { category: Category })[] = [];
+    let ranked: CategorizedStory[] = [];
+    const alternatives: ScrapedArticle[][] = [];
     if (mode !== 'latest') await report({ stage: 'grouping' });
     for (const [category, articles] of selected) {
       if (mode === 'latest') {
@@ -231,14 +266,22 @@ export function createNewsPipeline(env: AppEnv) {
       ];
       const { groups, storedUrls } = await clusterEvidence(evidence, ai, signal);
       ranked.push(...rankGroups(groups, storedUrls, env.PIPELINE_TOP_LIMIT).map((story) => ({ ...story, category })));
+      if (category === 'science') {
+        for (const group of groups) {
+          // Never republish a known event or one of its other coverage links.
+          if (group.some(item => item.kind === 'stored')) continue;
+          const fresh = group.filter(item => item.kind === 'fresh');
+          if (new Set(fresh.map(item => approvedNewsSource(item.url)?.domain)).size === 1) alternatives.push(fresh);
+        }
+      }
     }
     if (mode === 'latest') {
       result.unavailableSources = newsSources.filter((source) => !ranked.some(({ fresh }) =>
         approvedNewsSource(fresh[0]!.url)?.domain === source.domain,
       )).map(({ name }) => name);
     } else {
-      ranked = ranked.sort((a, b) => b.sourceCount - a.sourceCount ||
-        b.publishedDate.getTime() - a.publishedDate.getTime()).slice(0, env.PIPELINE_TOP_LIMIT);
+      ranked = await selectDailyStories(ranked, alternatives, env.PIPELINE_TOP_LIMIT, signal);
+      result.singleSourceStories = ranked.filter(story => story.sourceCount === 1).length;
     }
     result.selectedStories = ranked.length;
 
@@ -289,13 +332,14 @@ export function createNewsPipeline(env: AppEnv) {
           ...translated,
           summary: translated.translation.slice(0, 3),
           category,
-          selectionMode: mode,
+          topic: representative.topic,
+          selectionMode: sourceCount === 1 && mode === 'trending' ? (representative.discovery ? 'discovery' : 'popular') : mode,
           originalSources,
           sourceCount,
           publishedDate,
           evidenceTitle: representative.title,
           evidenceSnippet: representative.snippet,
-        };
+        } as const;
         if (stored) {
           await ArticleModel.updateOne({ _id: stored._id }, { $set: update }, { runValidators: true });
           result.articleIds.push(stored._id.toString());

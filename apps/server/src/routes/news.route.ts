@@ -6,9 +6,9 @@ import { findArticle, listNews } from '../services/news.service.js';
 export const newsRoutes = new Hono();
 
 newsRoutes.get('/', async (context) => {
-  const { category, limit, page, sort, q } = context.req.query();
+  const { category, topic, limit, page, sort, q } = context.req.query();
   const query = newsQuerySchema.safeParse({
-    category, sort, q,
+    category, topic, sort, q,
     limit: limit === undefined ? undefined : Number(limit),
     page: page === undefined ? undefined : Number(page),
   });

@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { Clock3 } from 'lucide-react';
-import { categories, type ArticlePreview } from '@dorpon/shared';
+import { categories, scienceTopics, type ArticlePreview } from '@dorpon/shared';
 import { banglaNumber, formatNewsDate } from '@/lib/news-format';
 import { CoverGallery } from '@/components/cover-gallery';
 import { SaveButton } from '@/components/saved-stories';
@@ -21,7 +21,7 @@ export function NewsCard({ article, variant = 'standard' }: Props) {
       )}
       <div className="story-text">
         <div className="story-meta">
-          {!brief && <span className="section-tag">{categories[category]}</span>}
+          {!brief && <span className="section-tag">{article.topic ? scienceTopics[article.topic] : categories[category]}</span>}
           <time dateTime={publishedDate}>{brief && <Clock3 size={14} />}{formatNewsDate(publishedDate)}</time>
           {lead && sourceCount > 1 && <span>{banglaNumber.format(sourceCount)}টি সংবাদসূত্র</span>}
           {!brief && <SaveButton id={id} title={title} />}

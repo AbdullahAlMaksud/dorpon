@@ -57,10 +57,11 @@ dorpon/
 
 - **Science news from six publishers.** The approved feeds include ScienceAlert, Live Science, BBC Science Focus, Popular Science, Quanta Magazine, and Phys.org.
 - **Manual refresh.** Select **নতুন খবর** to start collection and follow progress. Without a web API secret the button opens the latest published stories.
-- **Two collection modes.** The standard run looks for up to four science stories covered by multiple publishers in the past 24 hours. When available, the latest-news fallback can select one recent science story per publisher.
+- **Two collection modes.** The standard run prioritizes new events covered by multiple publishers in the past 24 hours. If none qualify, it selects up to four new science stories, preferring reported discoveries, then higher publisher-supplied RSS view counts, then position on [Phys.org’s daily popular list](https://phys.org/sort/popular/1d/). The chart is a popularity signal. Shares and comments are never counted as views. Unranked single-source stories without evidence of a discovery are skipped. The separate manual latest-news option can select one recent science story per publisher.
+- **Science topics.** The science filter assigns one topic to each story. Readers can filter by physics, chemistry, biology, mathematics, space, Earth and environment, health, archaeology or other science. At startup, the API fills missing topics using original headline keywords. This leaves existing topic assignments and modification dates intact.
 - **Bangla article translation.** The pipeline preserves supported source structure, including headings, links, quotes, and lists. The editor translates image descriptions and credits alongside the complete report. It checks segment coverage, numerals per text group, English prose, repeated link text and suspiciously short passages. Each batch contains up to 16 spans and 1,800 source characters. A failed batch gets up to two retries. When individual paragraphs fail validation, only those paragraphs are requested again. A separate headline request can repair the title without retranslating the report. Other selected stories get their first turn before an alternate publisher is tried. The reader links to the original reporting.
 - **Customizable reader.** Search headlines, bookmark stories in the browser, switch between grid and list views, and adjust text size, reading width, spacing, and theme. Noto Serif Bengali is the default. Readers can choose Bornomala Vintage for headlines and articles.
-- **Automatic and manual refresh.** A visit can start a background job when no run has completed in the previous 24 hours. The reader also offers manual runs and shows their progress.
+- **Automatic and manual refresh.** The schedule and reader visits start a background job if no completed run started on the current local date has inserted a new article. Empty runs, metadata updates and reused translations allow a retry after cooldown. The reader also offers manual runs and shows their progress.
 - **REST and MCP access.** External clients can read published news, and authorized clients can run the pipeline or register an approved feed.
 
 ---
@@ -139,6 +140,7 @@ Open the [local reader](http://localhost:3000). The backend registers the defaul
 | API | `CORS_ORIGINS` | Comma-separated browser origins allowed by the API. |
 | API | `PIPELINE_CRON`, `PIPELINE_TIMEZONE` | Schedule for the running backend. The defaults are 07:00 in `Asia/Dhaka`. |
 | Reader | `NEWS_API_URL`, `SITE_URL` | Backend API origin and public reader origin. |
+| Reader | `CRON_SECRET` | Random server-side secret for Vercel Cron, separate from `API_SECRET`. |
 
 Keep credentials in local environment files or the hosting provider’s secret settings.
 
@@ -146,7 +148,7 @@ Keep credentials in local environment files or the hosting provider’s secret s
 
 ## API and MCP
 
-The public REST API exposes `GET /health`, `GET /api/v1/news`, and `GET /api/v1/news/:id`. The news list accepts `category`, `page`, `limit`, `sort` (ranked or latest), and `q` (literal headline search up to 100 characters).
+The public REST API exposes `GET /health`, `GET /api/v1/news`, and `GET /api/v1/news/:id`. The news list accepts `category`, `topic` (for example `science` with `topic=physics`), `page`, `limit`, `sort` (ranked or latest), and `q` (literal headline search up to 100 characters).
 
 Connect MCP clients with Streamable HTTP at `/mcp` on the configured API. The server accepts MCP requests over `POST`.
 
@@ -161,7 +163,7 @@ Connect MCP clients with Streamable HTTP at `/mcp` on the configured API. The se
 ## Deployment
 
 - **Render** builds and runs the backend from `main` using [render.yaml](render.yaml). Free-tier idling can delay a first request and prevent an in-process scheduled run while the service is asleep. Previously saved articles remain available after the API wakes.
-- **Vercel** serves the reader from `apps/web` using [apps/web/vercel.json](apps/web/vercel.json). From the linked repository root, run `vercel deploy --prod --scope al-maksud-labs` to deploy the production reader.
+- **Vercel** serves the reader from `apps/web` using [apps/web/vercel.json](apps/web/vercel.json). Set `NEWS_API_URL`, the same `API_SECRET` as Render, and a separate random `CRON_SECRET` in production before deploying. [Vercel Cron](https://vercel.com/docs/cron-jobs/manage-cron-jobs) calls `GET /api/news-refresh` at 01:00 UTC (07:00 Dhaka, within the hour on Hobby). The authorized call wakes the API and starts the same guarded refresh as a visit. Update the UTC cron expression separately if the backend schedule changes. From the linked repository root, run `vercel deploy --prod --scope al-maksud-labs` to deploy the production reader.
 - **Cloudflare Workers AI.** Set the account ID and token in the Render service environment before deploying the backend. Use the Workers Free plan for a hard daily limit of 10,000 Neurons. The allowance resets at 00:00 UTC. Check usage in the Workers AI dashboard. [Pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)
 
 ---
