@@ -39,7 +39,7 @@ const RECONCILE_WINDOW = 3 * 24 * 60 * 60 * 1000;
 const MAX_GROUPING_INPUTS = 80;
 
 function isProviderUnavailable(error: unknown) {
-  return error instanceof AppError && ['AI_QUOTA_EXHAUSTED', 'AI_ACCESS_DENIED'].includes(error.code);
+  return error instanceof AppError && ['AI_QUOTA_EXHAUSTED', 'AI_ACCESS_DENIED', 'AI_RATE_LIMITED'].includes(error.code);
 }
 
 function groupingEvidence(item: Evidence): GroupingEvidence {

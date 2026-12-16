@@ -87,6 +87,29 @@ test('validates structured filter output and selects each article only once', as
   assert.deepEqual(await ai.selectArticles('sports', [story, story], signal), [1, 0]);
 });
 
+test('switches models after temporary capacity errors and keeps validating structured results', async () => {
+  const models: string[] = [];
+  const ai = createWorkersAI(env, async (_url, options) => {
+    models.push(JSON.parse(String(options?.body)).model);
+    if (models.length === 1) {
+      return Response.json({ errors: [{ code: 4006, message: 'Service temporarily at capacity' }] }, { status: 429 });
+    }
+    return success({ articles: [{ id: 0, topic: 'space', discovery: true }] });
+  });
+  for (let i = 0; i < 2; i++) assert.equal((await ai.classifyScience([story], signal))[0]?.topic, 'space');
+  assert.deepEqual(models, ['@cf/google/gemma-4-26b-a4b-it', '@cf/qwen/qwen3-30b-a3b-fp8', '@cf/qwen/qwen3-30b-a3b-fp8']);
+});
+
+test('does not retry an explicit account quota message with code 4006', async () => {
+  let calls = 0;
+  const ai = createWorkersAI(env, async () => {
+    calls++;
+    return Response.json({ error: { code: 4006, message: 'You have used up your daily free allocation of 10,000 neurons' } }, { status: 429 });
+  });
+  await assert.rejects(ai.classifyScience([story], signal), { code: 'AI_QUOTA_EXHAUSTED' });
+  assert.equal(calls, 1);
+});
+
 test('stops immediately when Cloudflare reports exhausted daily quota', async () => {
   let calls = 0;
   const ai = createWorkersAI(env, async () => {

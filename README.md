@@ -135,7 +135,7 @@ Open the [local reader](http://localhost:3000). The backend registers the defaul
 | Service | Setting | Purpose |
 |---|---|---|
 | API | `MONGODB_URI` | MongoDB connection string. |
-| API | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Cloudflare account ID and account-scoped Workers AI token. The API calls `@cf/google/gemma-4-26b-a4b-it` directly. |
+| API | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Cloudflare account ID and account-scoped Workers AI token. The API uses `@cf/google/gemma-4-26b-a4b-it` and temporarily switches to `@cf/qwen/qwen3-30b-a3b-fp8` on capacity or rate errors. Confirmed daily quota failures pause automatic requests until 00:00 UTC. |
 | API and reader | `API_SECRET` | Shared server-side secret for protected pipeline requests. |
 | API | `CORS_ORIGINS` | Comma-separated browser origins allowed by the API. |
 | API | `PIPELINE_CRON`, `PIPELINE_TIMEZONE` | Schedule for the running backend. The defaults are 07:00 in `Asia/Dhaka`. |

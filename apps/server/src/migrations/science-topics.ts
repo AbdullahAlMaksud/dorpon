@@ -13,16 +13,32 @@ const subjects: [ScienceTopic, RegExp][] = [
   ['earth', /climate|warming|geolog|sediment|earthquake|ocean|volcan|glacier|environment|weather|pollution|atmospher/i],
 ];
 
-export function archiveTopic(headline: string): ScienceTopic {
-  return subjects.find(([, pattern]) => pattern.test(headline))?.[0] ?? 'other';
+// Reviewed ambiguous headlines from the first archive import.
+const archiveCorrections: [ScienceTopic, RegExp][] = [
+  ['earth', /বৈশ্বিক উষ্ণতা/],
+  ['space', /সৌরজগতের বাইরে/],
+  ['archaeology', /রোমান ফ্রেস্কো|চতুর্দশ শতকের এক কবরে/],
+  ['biology', /স্পিনোসরাস|বিড়ালের ক্ষেত্রে প্রসবকালীন|কোষ ও কৃত্রিম বুদ্ধিমত্তা/],
+  ['physics', /পদার্থবিজ্ঞানের দৃষ্টিতে/],
+];
+
+export function archiveTopic(headline: string, title = ''): ScienceTopic {
+  return archiveCorrections.find(([, pattern]) => pattern.test(title))?.[0] ??
+    subjects.find(([, pattern]) => pattern.test(headline))?.[0] ?? 'other';
 }
 
 export async function classifyArchive() {
   const filter = { category: 'science', topic: { $exists: false } } as const;
-  const articles = ArticleModel.find(filter).select('_id evidenceTitle').lean().cursor();
+  const articles = ArticleModel.find(filter).select('_id title evidenceTitle').lean().cursor();
   for await (const article of articles) {
     await ArticleModel.updateOne({ ...filter, _id: article._id }, {
-      $set: { topic: archiveTopic(article.evidenceTitle) },
+      $set: { topic: archiveTopic(article.evidenceTitle, article.title) },
     }, { timestamps: false });
+  }
+  for (const [topic, title] of archiveCorrections) {
+    await ArticleModel.updateMany({
+      category: 'science', topic: topic === 'earth' ? 'space' : 'other', title,
+      createdAt: { $lt: new Date('2026-12-16T08:58:04Z') },
+    }, { $set: { topic } }, { timestamps: false });
   }
 }

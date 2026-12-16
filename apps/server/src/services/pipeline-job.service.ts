@@ -95,6 +95,12 @@ export function createPipelineRunner(
         return result;
       } catch (error) {
         const timedOut = deadline.aborted;
+        const retryAt = new Date(now() + env.PIPELINE_COOLDOWN_SECONDS * 1000);
+        if (error instanceof AppError && error.code === 'AI_QUOTA_EXHAUSTED') {
+          const reset = new Date(now());
+          reset.setUTCHours(24, 0, 0, 0);
+          if (reset > retryAt) retryAt.setTime(reset.getTime());
+        }
         console.error('News job failed', {
           id, timedOut, errorType: error instanceof AppError ? error.code : error instanceof Error ? error.name : 'Unknown',
           message: error instanceof AppError ? error.message : undefined,
@@ -104,7 +110,7 @@ export function createPipelineRunner(
           message: timedOut
             ? 'সময়সীমা শেষ হয়েছে। সম্পূর্ণ তৈরি হওয়া খবরগুলো পড়তে পারবেন।'
             : error instanceof AppError ? error.message : 'রান শেষ করা যায়নি। কিছুক্ষণ পরে আবার চেষ্টা করুন।',
-          nextRunAt: new Date(now() + env.PIPELINE_COOLDOWN_SECONDS * 1000),
+          nextRunAt: retryAt,
         } });
         throw error;
       }

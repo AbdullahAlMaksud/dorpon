@@ -46,6 +46,9 @@ class InvalidArticleIds extends Error {}
 export function createWorkersAI(env: Pick<AppEnv, 'CLOUDFLARE_ACCOUNT_ID' | 'CLOUDFLARE_API_TOKEN' | 'AI_REQUEST_INTERVAL_MS'>, request: typeof fetch = fetch) {
   const endpoint = 'https://api.cloudflare.com/client/v4/accounts/' + env.CLOUDFLARE_ACCOUNT_ID + '/ai/v1/chat/completions';
   let lastRequestAt = 0;
+  const primary = '@cf/google/gemma-4-26b-a4b-it';
+  const alternate = '@cf/qwen/qwen3-30b-a3b-fp8';
+  let primaryBusyUntil = 0;
 
   async function generate<T>(
     operation: 'filtering' | 'grouping' | 'translation' | 'headline',
@@ -61,6 +64,7 @@ export function createWorkersAI(env: Pick<AppEnv, 'CLOUDFLARE_ACCOUNT_ID' | 'CLO
       const wait = lastRequestAt + env.AI_REQUEST_INTERVAL_MS - Date.now();
       if (wait > 0) await delay(wait, undefined, { signal });
       lastRequestAt = Date.now();
+      const model = lastRequestAt < primaryBusyUntil ? alternate : primary;
       let status = 0;
       let retryMs = 1500 * 2 ** attempt;
       let providerCode: number | undefined;
@@ -71,7 +75,7 @@ export function createWorkersAI(env: Pick<AppEnv, 'CLOUDFLARE_ACCOUNT_ID' | 'CLO
           headers: { Authorization: 'Bearer ' + env.CLOUDFLARE_API_TOKEN, 'Content-Type': 'application/json' },
           signal: AbortSignal.any([signal, AbortSignal.timeout(90000)]),
           body: JSON.stringify({
-            model: '@cf/google/gemma-4-26b-a4b-it',
+            model,
             messages: [
               { role: 'system', content: instruction + '\nReturn only a JSON object matching this schema: ' + JSON.stringify(jsonSchema) + correction },
               { role: 'user', content: JSON.stringify(input) },
@@ -89,8 +93,13 @@ export function createWorkersAI(env: Pick<AppEnv, 'CLOUDFLARE_ACCOUNT_ID' | 'CLO
           if (Number.isFinite(ms)) retryMs = Math.max(retryMs, ms);
         }
         const payload = await response.json();
-        providerCode = Number(payload?.errors?.[0]?.code ?? payload?.error?.code) || undefined;
-        if (providerCode === 3036) {
+        const issue = payload?.errors?.[0] ?? payload?.error;
+        providerCode = Number(issue?.code) || undefined;
+        const detail = String(issue?.message ?? issue?.description ?? issue ?? payload?.message ?? '');
+        // 4006 is also used for temporary capacity failures. Only a quota message
+        // or the documented account-limit code should stop work until reset.
+        if (providerCode === 3036 || (status === 429 && /daily (free )?(allocation|quota)|used up.*neurons|neuron.*exhausted/i.test(detail))) {
+          console.warn('Workers AI daily allocation exhausted', { operation, model, status, providerCode });
           throw new AppError(429, 'AI_QUOTA_EXHAUSTED', 'Cloudflare Workers AI-এর দৈনিক ফ্রি সীমা শেষ। বাংলাদেশ সময় সকাল ৬টায় কোটা ফিরবে।');
         }
         if (!response.ok) throw new Error('Workers AI request failed');
@@ -116,14 +125,20 @@ export function createWorkersAI(env: Pick<AppEnv, 'CLOUDFLARE_ACCOUNT_ID' | 'CLO
       } catch (error) {
         signal.throwIfAborted();
         if (error instanceof AppError) throw error;
+        if (status === 429 || status === 503) {
+          primaryBusyUntil = model === primary ? Date.now() + 10 * 60_000 : 0;
+        }
         const permanent = status >= 400 && status < 500 && status !== 408 && status !== 429;
         console.warn('Workers AI attempt failed', {
-          operation, status, providerCode, finishReason, attempt: attempt + 1,
+          operation, model, status, providerCode, finishReason, attempt: attempt + 1,
           validation: error instanceof z.ZodError ? error.issues.map(({ path, code }) => ({ path, code })).slice(0, 3)
             : error instanceof TranslationError ? error.message : error instanceof Error ? error.name : undefined,
         });
         if (permanent || attempt === 2 || retryMs > 90000) {
-          console.error('Workers AI generation failed', { operation, status, providerCode });
+          console.error('Workers AI generation failed', { operation, model, status, providerCode });
+          if (status === 429) {
+            throw new AppError(429, 'AI_RATE_LIMITED', 'অনুবাদ সেবা সাময়িকভাবে ব্যস্ত।');
+          }
           if (status === 401 || status === 403) {
             throw new AppError(502, 'AI_ACCESS_DENIED', 'Cloudflare Workers AI-এর অ্যাক্সেস যাচাই করা যায়নি।');
           }

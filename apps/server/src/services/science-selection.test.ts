@@ -51,5 +51,7 @@ test('topics are validated and older source headlines can be classified without 
     assert.equal(archiveTopic(title), topic);
     assert.equal(newsQuerySchema.parse({ topic }).topic, topic);
   }
+  assert.equal(archiveTopic('A warming planet', 'বৈশ্বিক উষ্ণতা বৃদ্ধি'), 'earth');
+  assert.equal(archiveTopic('Transparent glass', 'পদার্থবিজ্ঞানের দৃষ্টিতে এর কারণ কী?'), 'physics');
   assert.equal(newsQuerySchema.safeParse({ topic: 'invalid' }).success, false);
 });

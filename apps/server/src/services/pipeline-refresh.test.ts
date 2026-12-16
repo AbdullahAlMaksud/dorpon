@@ -138,6 +138,21 @@ test('a failed run retains its cooldown and becomes retryable after the cooldown
   await runner.stop();
 });
 
+test('a confirmed daily quota failure pauses automatic work until midnight UTC', async () => {
+  const h = harness(); h.advance(9 * 3600000);
+  h.hold(async () => { throw new AppError(429, 'AI_QUOTA_EXHAUSTED', 'Daily allocation exhausted'); });
+  const runner = h.runner();
+  await assert.rejects(runner.run(), { code: 'AI_QUOTA_EXHAUSTED' });
+  await setImmediate();
+  h.advance(15 * 3600000 - 1);
+  assert.equal((await runner.ensureFresh()).reason, 'cooldown');
+  h.hold(async () => undefined);
+  h.advance(1);
+  assert.equal((await runner.ensureFresh()).reason, 'started');
+  await setImmediate();
+  await runner.stop();
+});
+
 test('database failures do not masquerade as fresh news', async () => {
   const h = harness(); h.failReads(); const runner = h.runner();
   await assert.rejects(runner.ensureFresh(), /Database unavailable/);
