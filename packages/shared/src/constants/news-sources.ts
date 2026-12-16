@@ -11,7 +11,7 @@ export const newsSources: readonly Feed[] = [
   { category: 'science', name: 'Phys.org', domain: 'phys.org', url: 'https://phys.org/rss-feed/' },
 ];
 
-export const activeCategories = [...new Set(newsSources.map(({ category }) => category))];
+export const activeCategories = [...new Set<Category>([...newsSources.map(({ category }) => category), "facts"])];
 
 export function approvedNewsSource(value: string) {
   try {

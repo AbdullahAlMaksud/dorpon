@@ -4,6 +4,7 @@ import type { PipelineJob, PipelineProgress, PipelineResult, PipelineMode, Pipel
 import type { AppEnv } from '../config/env.js';
 import { PipelineJobModel } from '../models/pipeline-job.model.js';
 import { AppError } from '../middleware/error.middleware.js';
+import { dailyCounts, edition, limits, providerReset } from './publication.service.js';
 import { withPipelineLease } from './pipeline-lease.service.js';
 
 type Report = (progress: PipelineProgress) => Promise<void>;
@@ -12,12 +13,12 @@ const runningStages: PipelineJob['stage'][] = ['scraping', 'filtering', 'groupin
 export function createPipelineRunner(
   env: Pick<AppEnv, 'PIPELINE_MAX_SECONDS' | 'PIPELINE_COOLDOWN_SECONDS' | 'PIPELINE_LEASE_SECONDS' | 'PIPELINE_TIMEZONE'>,
   execute: (signal: AbortSignal, report: Report, mode: PipelineMode) => Promise<PipelineResult>,
-  dependencies: { jobs?: typeof PipelineJobModel; lease?: typeof withPipelineLease; now?: () => number } = {},
+  dependencies: { jobs?: typeof PipelineJobModel; lease?: typeof withPipelineLease; now?: () => number; counts?: typeof dailyCounts } = {},
 ) {
   const jobs = dependencies.jobs ?? PipelineJobModel;
   const lease = dependencies.lease ?? withPipelineLease;
   const now = dependencies.now ?? Date.now;
-  const localDay = new Intl.DateTimeFormat('en-CA', { timeZone: env.PIPELINE_TIMEZONE, dateStyle: 'short' });
+  const counts = dependencies.counts ?? dailyCounts;
   const shutdown = new AbortController();
   let active: Promise<PipelineResult> | undefined;
 
@@ -49,20 +50,18 @@ export function createPipelineRunner(
     const work = lease(env.PIPELINE_LEASE_SECONDS, shutdown.signal, async (leaseSignal) => {
       // Check inside the shared MongoDB lease so visitors across instances cannot race.
       if (onlyIfStale) {
-        // Empty runs, metadata updates and reused translations do not publish new stories.
-        const published = await jobs.findOne({
-          stage: 'completed', 'result.insertedArticles': { $gt: 0 },
-        }).sort({ startedAt: -1 }).lean();
-        if (published && localDay.format(published.startedAt) === localDay.format(now())) {
-          throw new AppError(409, 'PIPELINE_FRESH', 'আজ নতুন খবর প্রকাশিত হয়েছে।');
+        const published = await counts(new Date(now()));
+        if (published.science >= limits.science && published.facts >= limits.facts) {
+          throw new AppError(409, 'PIPELINE_FRESH', 'আজকের সব লেখা প্রকাশিত হয়েছে।');
         }
       }
       const latest = await jobs.findOne().sort({ startedAt: -1 }).lean();
       const fallback = latest !== null && request.mode === 'latest' && latest._id === request.parentJobId &&
         !latest.fallbackUsed &&
-        (latest.mode ?? 'trending') === 'trending' && ['completed', 'failed', 'timed-out'].includes(latest.stage) &&
-        Number(latest.result?.savedArticles ?? latest.saved) < 4;
-      if (!fallback && latest && latest.nextRunAt.getTime() > now()) {
+        (latest.mode ?? 'trending') === 'trending' && latest.stage === 'completed' &&
+        Number(latest.result?.savedArticles ?? latest.saved) < 6;
+      const oldProvider = latest?.stage === 'failed' && latest.message?.includes('Cloudflare');
+      if (!fallback && !oldProvider && latest && latest.nextRunAt.getTime() > now()) {
         throw new AppError(429, 'PIPELINE_COOLDOWN', 'পরের রান শুরু করতে নির্ধারিত বিরতি শেষ হওয়া পর্যন্ত অপেক্ষা করুন।');
       }
       const id = randomUUID();
@@ -97,9 +96,9 @@ export function createPipelineRunner(
         const timedOut = deadline.aborted;
         const retryAt = new Date(now() + env.PIPELINE_COOLDOWN_SECONDS * 1000);
         if (error instanceof AppError && error.code === 'AI_QUOTA_EXHAUSTED') {
-          const reset = new Date(now());
-          reset.setUTCHours(24, 0, 0, 0);
-          if (reset > retryAt) retryAt.setTime(reset.getTime());
+          retryAt.setTime(Math.max(+retryAt, providerReset(now())));
+        } else if (error instanceof AppError && error.code === 'AI_LOCAL_BUDGET') {
+          retryAt.setTime(+edition(new Date(now())).end);
         }
         console.error('News job failed', {
           id, timedOut, errorType: error instanceof AppError ? error.code : error instanceof Error ? error.name : 'Unknown',

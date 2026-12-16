@@ -1,12 +1,14 @@
 import type { Types } from 'mongoose';
 import type { Category, OriginalSource, CoverImage, ArticleBlock } from '@dorpon/shared';
-import { activeCategories, approvedNewsSource, newsSources, articleContentVersion } from '@dorpon/shared';
+import { approvedNewsSource, newsSources, articleContentVersion } from '@dorpon/shared';
 import type { PipelineProgress, PipelineResult, PipelineMode } from '@dorpon/shared';
 import type { AppEnv } from '../config/env.js';
 import { AppError } from '../middleware/error.middleware.js';
 import { ArticleModel } from '../models/article.model.js';
-import { createWorkersAI } from './workers-ai.service.js';
-import type { GroupingEvidence } from './workers-ai.service.js';
+import { createGemini } from './gemini.service.js';
+import type { GroupingEvidence } from './gemini.service.js';
+import { dailyCounts, limits, publish, reserveGeminiRequest } from './publication.service.js';
+import { featuresForToday, reviewedFeature } from './features.service.js';
 import { createPipelineRunner } from './pipeline-job.service.js';
 import { addPopularityRanks, scrapeRecentArticles } from './scraper.service.js';
 import type { ScrapedArticle } from './scraper.service.js';
@@ -34,12 +36,12 @@ type SelectedStory = {
   sourceCount: number;
   publishedDate: Date;
 };
-type WorkersAI = ReturnType<typeof createWorkersAI>;
+type Gemini = ReturnType<typeof createGemini>;
 const RECONCILE_WINDOW = 3 * 24 * 60 * 60 * 1000;
-const MAX_GROUPING_INPUTS = 80;
+const MAX_GROUPING_INPUTS = 200;
 
 function isProviderUnavailable(error: unknown) {
-  return error instanceof AppError && ['AI_QUOTA_EXHAUSTED', 'AI_ACCESS_DENIED', 'AI_RATE_LIMITED'].includes(error.code);
+  return error instanceof AppError && ['AI_LOCAL_BUDGET', 'AI_QUOTA_EXHAUSTED', 'AI_ACCESS_DENIED', 'AI_RATE_LIMITED'].includes(error.code);
 }
 
 function groupingEvidence(item: Evidence): GroupingEvidence {
@@ -58,7 +60,7 @@ function batches<T>(items: T[], size: number) {
   return result;
 }
 
-async function clusterEvidence(evidence: Evidence[], ai: WorkersAI, signal: AbortSignal) {
+async function clusterEvidence(evidence: Evidence[], ai: Gemini, signal: AbortSignal) {
   const parents = evidence.map((_, index) => index);
   function root(index: number) {
     let parent = parents[index] ?? index;
@@ -165,14 +167,15 @@ type CategorizedStory = SelectedStory & { category: Category };
 export async function selectDailyStories(ranked: CategorizedStory[], alternatives: ScrapedArticle[][], limit: number, signal: AbortSignal) {
   ranked.sort((a, b) => Number(Boolean(a.stored)) - Number(Boolean(b.stored)) ||
     b.sourceCount - a.sourceCount || +b.publishedDate - +a.publishedDate);
-  if (ranked.some(story => !story.stored) || !alternatives.length) return ranked.slice(0, limit);
+  const fresh = ranked.filter(story => !story.stored);
+  if (fresh.length >= limit || !alternatives.length) return ranked.slice(0, limit);
   await addPopularityRanks(alternatives.flat(), signal);
-  const fallback = rankScienceAlternatives(alternatives, limit);
-  return [...fallback.map(story => ({ ...story, category: 'science' as const })), ...ranked].slice(0, limit);
+  const fallback = rankScienceAlternatives(alternatives, limit - fresh.length);
+  return [...fresh, ...fallback.map(story => ({ ...story, category: 'science' as const })), ...ranked.filter(story => story.stored)].slice(0, limit);
 }
 
 export function createNewsPipeline(env: AppEnv) {
-  const ai = createWorkersAI(env);
+  const ai = createGemini(env, fetch, reserveGeminiRequest);
 
   async function latestCandidates(articles: ScrapedArticle[], category: Category) {
     const latest = newsSources.filter((source) => source.category === category).flatMap((source) => {
@@ -181,10 +184,10 @@ export function createNewsPipeline(env: AppEnv) {
       return article ? [article] : [];
     });
     const stored = await ArticleModel.find({
-      category, 'translatedSource.url': { $in: latest.map(({ url }) => url) },
+      category, 'originalSources.url': { $in: latest.map(({ url }) => url) },
     }).select('_id title originalSources publishedDate evidenceTitle evidenceSnippet translation translatedSource coverImages body translationVersion').lean<StoredStory[]>();
     return latest.map((article) => {
-      const existing = stored.find(({ translatedSource }) => translatedSource?.url === article.url);
+      const existing = stored.find(({ originalSources }) => originalSources.some(source => source.url === article.url));
       const originalSources = existing?.originalSources.filter(({ url }) => approvedNewsSource(url)) ??
         [{ name: article.name, url: article.url }];
       return {
@@ -197,11 +200,13 @@ export function createNewsPipeline(env: AppEnv) {
 
   async function execute(signal: AbortSignal, report: (progress: PipelineProgress) => Promise<void>, mode: PipelineMode) {
     const now = new Date();
-    const scrape = await scrapeRecentArticles(now, signal, mode === 'latest');
+    const counts = await dailyCounts(now);
+    const scienceLimit = Math.min(env.PIPELINE_TOP_LIMIT, Math.max(0, limits.science - counts.science));
+    const featureLimit = Math.max(0, limits.facts - counts.facts);
     const result: PipelineResult = {
-      scrapedArticles: scrape.articles.length,
-      activeSources: scrape.activeSources,
-      failedSources: scrape.failedSources,
+      scrapedArticles: 0,
+      activeSources: 0,
+      failedSources: [],
       selectedStories: 0,
       savedArticles: 0,
       insertedArticles: 0,
@@ -213,6 +218,45 @@ export function createNewsPipeline(env: AppEnv) {
       unavailableSources: [],
     };
 
+    // Editorial features are independent of today's science feeds and ranking.
+    const features = await featuresForToday(now, featureLimit, signal);
+    result.selectedStories = features.length;
+    for (const feature of features) {
+      await report({ stage: 'scraping', total: features.length });
+      try {
+        const translated = reviewedFeature(feature) ?? await ai.translateArticle(feature.title, feature.paragraphs.map(text => ({
+          type: 'paragraph', content: [{ text, marks: [] }],
+        })), signal);
+        signal.throwIfAborted();
+        const created = await publish('facts', {
+          ...translated, summary: translated.translation.slice(0, 3),
+          coverImages: feature.image ? [{ src: feature.image, alt: translated.title, credit: feature.credit ?? 'The Metropolitan Museum of Art, CC0' }] : [],
+          featureKey: feature.key, selectionMode: 'feature', sourceCount: 2,
+          originalSources: feature.sources, evidenceTitle: feature.title, evidenceSnippet: feature.paragraphs[0],
+        });
+        if (created) {
+          result.articleIds.push(created._id.toString());
+          result.insertedArticles++;
+          result.savedArticles++;
+        } else result.unchangedArticles++;
+      } catch (error) {
+        signal.throwIfAborted();
+        if (isProviderUnavailable(error)) throw error;
+        result.failedStories++;
+        console.warn('Feature skipped', { key: feature.key, reason: error instanceof Error ? error.name : 'Unknown' });
+      }
+      await report({ processed: result.savedArticles + result.failedStories + result.unchangedArticles,
+        saved: result.savedArticles, articleIds: [...result.articleIds] });
+    }
+    if (!scienceLimit) return result;
+    await report({ stage: 'scraping' });
+    const scrape = await scrapeRecentArticles(now, signal, mode === 'latest').catch(error => {
+      if (!(error instanceof AppError && error.code === 'FEEDS_UNAVAILABLE' && result.savedArticles)) throw error;
+      return { articles: [], failedSources: newsSources.map(source => source.name), activeSources: 0 };
+    });
+    result.scrapedArticles = scrape.articles.length;
+    result.activeSources = scrape.activeSources;
+    result.failedSources = scrape.failedSources;
     if (scrape.articles.length === 0) {
       result.unavailableSources = newsSources.map(({ name }) => name);
       return result;
@@ -220,10 +264,12 @@ export function createNewsPipeline(env: AppEnv) {
 
     const selected = new Map<Category, ScrapedArticle[]>();
     await report({ stage: 'filtering' });
-    for (const category of activeCategories) {
-      const candidates = scrape.articles.filter(({ url }) => approvedNewsSource(url)?.category === category);
+    for (const category of new Set(newsSources.map(source => source.category))) {
+      const candidates = newsSources.filter(source => source.category === category).flatMap(source =>
+        scrape.articles.filter(item => approvedNewsSource(item.url)?.domain === source.domain)
+          .sort((a, b) => +b.publishedDate - +a.publishedDate).slice(0, 28));
       const articles: ScrapedArticle[] = [];
-      for (const batch of batches(candidates, 20)) {
+      for (const batch of batches(candidates, 60)) {
         const evidence = batch.map((item) => ({
           title: item.title.slice(0, 300), snippet: item.snippet.slice(0, 360), date: item.publishedDate.toISOString(),
         }));
@@ -265,7 +311,7 @@ export function createNewsPipeline(env: AppEnv) {
         ...articles.map((item) => ({ ...item, kind: 'fresh' as const })),
       ];
       const { groups, storedUrls } = await clusterEvidence(evidence, ai, signal);
-      ranked.push(...rankGroups(groups, storedUrls, env.PIPELINE_TOP_LIMIT).map((story) => ({ ...story, category })));
+      ranked.push(...rankGroups(groups, storedUrls, scienceLimit).map((story) => ({ ...story, category })));
       if (category === 'science') {
         for (const group of groups) {
           // Never republish a known event or one of its other coverage links.
@@ -280,12 +326,13 @@ export function createNewsPipeline(env: AppEnv) {
         approvedNewsSource(fresh[0]!.url)?.domain === source.domain,
       )).map(({ name }) => name);
     } else {
-      ranked = await selectDailyStories(ranked, alternatives, env.PIPELINE_TOP_LIMIT, signal);
+      ranked = await selectDailyStories(ranked, alternatives, scienceLimit, signal);
       result.singleSourceStories = ranked.filter(story => story.sourceCount === 1).length;
     }
-    result.selectedStories = ranked.length;
+    if (mode === 'latest') ranked = ranked.filter(story => !story.stored).sort((a,b) => +b.publishedDate - +a.publishedDate).slice(0, scienceLimit);
+    result.selectedStories += ranked.length;
 
-    await report({ stage: 'translating', total: ranked.length });
+    await report({ stage: 'translating', total: result.selectedStories });
     // Give every selected story a first attempt before retrying another publisher
     // for the same event. Otherwise a single slow story can consume the entire run.
     const pending = ranked.map(story => ({
@@ -295,16 +342,6 @@ export function createNewsPipeline(env: AppEnv) {
     while (pending.length) {
       const task = pending.shift()!;
       const { category, stored, originalSources, sourceCount, publishedDate } = task.story;
-      if (mode === 'latest' && stored?.translationVersion === articleContentVersion && stored.body?.length) {
-        await ArticleModel.updateOne({ _id: stored._id }, { $set: { selectionMode: 'latest' } });
-        result.articleIds.push(stored._id.toString());
-        result.unchangedArticles++;
-        await report({
-          processed: result.articleIds.length + result.failedStories,
-          saved: result.articleIds.length, articleIds: [...result.articleIds],
-        });
-        continue;
-      }
       const representative = task.candidates.shift()!;
       try {
         let translated: { title?: string; translation: string[]; body: ArticleBlock[]; translationVersion: number; translatedSource?: OriginalSource; coverImages?: CoverImage[] } | undefined = stored?.translationVersion === articleContentVersion && stored.body?.length && approvedNewsSource(stored.translatedSource?.url ?? '') ? {
@@ -345,7 +382,8 @@ export function createNewsPipeline(env: AppEnv) {
           result.articleIds.push(stored._id.toString());
           result.updatedArticles++;
         } else {
-          const created = await ArticleModel.create(update);
+          const created = await publish('science', update);
+          if (!created) { result.unchangedArticles++; continue; }
           result.articleIds.push(created._id.toString());
           result.insertedArticles++;
         }

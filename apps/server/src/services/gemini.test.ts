@@ -1,34 +1,37 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { checkTranslation, finishSentences, type Segment } from './translation-editor.js';
-import { createWorkersAI } from './workers-ai.service.js';
+import { createGemini } from './gemini.service.js';
 
-const env = { CLOUDFLARE_ACCOUNT_ID: '0'.repeat(32), CLOUDFLARE_API_TOKEN: 'test-token', AI_REQUEST_INTERVAL_MS: 0 };
+const env = { GEMINI_API_KEY: 'test-token', AI_REQUEST_INTERVAL_MS: 0 };
 const signal = new AbortController().signal;
 const story = { title: 'New evidence', snippet: 'Research results', date: '2026-12-10' };
 const success = (response: unknown) => Response.json({
-  choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(response) } }],
+  candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(response) }] } }],
 });
 
-test('sends the schema and credentials to the account-scoped Workers AI endpoint', async () => {
-  const ai = createWorkersAI(env, async (url, options) => {
-    assert.equal(url, 'https://api.cloudflare.com/client/v4/accounts/' + env.CLOUDFLARE_ACCOUNT_ID + '/ai/v1/chat/completions');
-    assert.equal(new Headers(options?.headers).get('authorization'), 'Bearer test-token');
-    const payload = JSON.parse(String(options?.body));
-    assert.equal(payload.response_format.type, 'json_schema');
-    assert.equal(payload.model, '@cf/google/gemma-4-26b-a4b-it');
-    assert.deepEqual(payload.response_format.json_schema.schema.required, ['articles']);
-    assert.equal(JSON.parse(payload.messages[1].content)[0].id, 0);
+function inspect(options?: RequestInit) {
+  const { systemInstruction, contents, generationConfig } = JSON.parse(String(options?.body));
+  return { instruction: systemInstruction.parts[0].text, input: JSON.parse(contents[0].parts[0].text), generationConfig };
+}
+test('sends the schema and server-only credentials directly to Gemini', async () => {
+  const ai = createGemini(env, async (url, options) => {
+    assert.equal(url, 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent');
+    assert.equal(new Headers(options?.headers).get('x-goog-api-key'), 'test-token');
+    const { generationConfig, input } = inspect(options);
+    assert.equal(generationConfig.responseMimeType, 'application/json');
+    assert.deepEqual(generationConfig.responseJsonSchema.required, ['articles']);
+    assert.equal(input[0].id, 0);
     return success({ articles: [{ id: 0, topic: 'physics', discovery: true }] });
   });
   assert.deepEqual(await ai.classifyScience([story], signal), [{ id: 0, topic: 'physics', discovery: true }]);
 });
 
 test('filters other sections without applying science criteria', async () => {
-  const ai = createWorkersAI(env, async (_url, options) => {
-    const { messages } = JSON.parse(String(options?.body));
-    assert.match(messages[0].content, /sports category/);
-    assert.doesNotMatch(messages[0].content, /science news/);
+  const ai = createGemini(env, async (_url, options) => {
+    const { instruction, input, generationConfig } = inspect(options);
+    assert.match(instruction, /sports category/);
+    assert.doesNotMatch(instruction, /science news/);
     return success({ ids: [0] });
   });
   assert.deepEqual(await ai.selectArticles('sports', [story], signal), [0]);
@@ -39,11 +42,11 @@ test('retries untranslated prose while keeping English proper names', async () =
   const title = 'নতুন এক গবেষণায় দূরের গ্রহে বরফের উপস্থিতির প্রমাণ পেলেন বিজ্ঞানীরা';
   const translated = 'গবেষকেরা চূড়ান্ত ফল প্রকাশের আগে কয়েক বছর ধরে গ্রহগুলো পর্যবেক্ষণ করেন।';
   let calls = 0;
-  const ai = createWorkersAI(env, async (_url, options) => {
-    const { messages } = JSON.parse(String(options?.body));
+  const ai = createGemini(env, async (_url, options) => {
+    const { instruction, input, generationConfig } = inspect(options);
     if (++calls === 2) {
-      assert.match(messages[0].content, /Translate the English prose in segment 0/);
-      assert.deepEqual(JSON.parse(messages[1].content).segments.map((item: Segment) => item.id), [0]);
+      assert.match(instruction, /Translate the English prose in segment 0/);
+      assert.deepEqual(input.segments.map((item: Segment) => item.id), [0]);
       return success({ title, texts: [{ id: 0, text: translated }] });
     }
     return success({ title, texts: [{ id: 0, text: source }, { id: 1, text: 'NASA' }] });
@@ -57,23 +60,23 @@ test('retries untranslated prose while keeping English proper names', async () =
 });
 
 test('accepts serialized JSON groups', async () => {
-  const ai = createWorkersAI(env, async () => success({ groups: [[1, 0]] }));
+  const ai = createGemini(env, async () => success({ groups: [[1, 0]] }));
   assert.deepEqual(await ai.group([story, story], signal), [[1, 0]]);
 });
 
 test('keeps unmatched stories separate and accepts an empty set of matches', async () => {
   const inputs = [story, story, story, story];
-  const ai = createWorkersAI(env, async () => success({ groups: [[1, 3]] }));
+  const ai = createGemini(env, async () => success({ groups: [[1, 3]] }));
   assert.deepEqual(await ai.group(inputs, signal), [[1, 3], [0], [2]]);
-  const none = createWorkersAI(env, async () => success({ groups: [] }));
+  const none = createGemini(env, async () => success({ groups: [] }));
   assert.deepEqual(await none.group(inputs, signal), [[0], [1], [2], [3]]);
 });
 
 test('rejects overlapping groups and sends the actual ID constraint on retry', async () => {
   let calls = 0;
-  const ai = createWorkersAI(env, async (_url, options) => {
+  const ai = createGemini(env, async (_url, options) => {
     if (++calls === 1) return success({ groups: [[0, 1], [1, 2]] });
-    assert.match(JSON.parse(String(options?.body)).messages[0].content, /0 to 2 at most once/);
+    assert.match(inspect(options).instruction, /0 to 2 at most once/);
     return success({ groups: [[0, 1]] });
   });
   assert.deepEqual(await ai.group([story, story, story], signal), [[0, 1], [2]]);
@@ -81,54 +84,35 @@ test('rejects overlapping groups and sends the actual ID constraint on retry', a
 });
 
 test('validates structured filter output and selects each article only once', async () => {
-  const ai = createWorkersAI(env, async () => Response.json({
-    choices: [{ finish_reason: 'stop', message: { content: { ids: [1, 1, 0] } } }],
-  }));
+  const ai = createGemini(env, async () => success({ ids: [1, 1, 0] }));
   assert.deepEqual(await ai.selectArticles('sports', [story, story], signal), [1, 0]);
 });
 
-test('switches models after temporary capacity errors and keeps validating structured results', async () => {
-  const models: string[] = [];
-  const ai = createWorkersAI(env, async (_url, options) => {
-    models.push(JSON.parse(String(options?.body)).model);
-    if (models.length === 1) {
-      return Response.json({ errors: [{ code: 4006, message: 'Service temporarily at capacity' }] }, { status: 429 });
-    }
-    return success({ articles: [{ id: 0, topic: 'space', discovery: true }] });
-  });
-  for (let i = 0; i < 2; i++) assert.equal((await ai.classifyScience([story], signal))[0]?.topic, 'space');
-  assert.deepEqual(models, ['@cf/google/gemma-4-26b-a4b-it', '@cf/qwen/qwen3-30b-a3b-fp8', '@cf/qwen/qwen3-30b-a3b-fp8']);
-});
-
-test('does not retry an explicit account quota message with code 4006', async () => {
+test('counts retries and stops immediately on a Gemini daily quota error', async () => {
   let calls = 0;
-  const ai = createWorkersAI(env, async () => {
-    calls++;
-    return Response.json({ error: { code: 4006, message: 'You have used up your daily free allocation of 10,000 neurons' } }, { status: 429 });
-  });
+  const ai = createGemini(env, async () => Response.json({ error: { code: 429, details: [
+    { violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier' }] },
+  ] } }, { status: 429 }), async () => { calls++; });
   await assert.rejects(ai.classifyScience([story], signal), { code: 'AI_QUOTA_EXHAUSTED' });
   assert.equal(calls, 1);
 });
 
-test('stops immediately when Cloudflare reports exhausted daily quota', async () => {
+test('rejects access errors without a fallback to other providers', async () => {
   let calls = 0;
-  const ai = createWorkersAI(env, async () => {
-    calls++;
-    return Response.json({ success: false, errors: [{ code: 3036 }] }, { status: 429 });
-  });
-  await assert.rejects(ai.classifyScience([story], signal), { code: 'AI_QUOTA_EXHAUSTED' });
+  const ai = createGemini(env, async () => { calls++; return Response.json({}, { status: 403 }); });
+  await assert.rejects(ai.classifyScience([story], signal), { code: 'AI_ACCESS_DENIED' });
   assert.equal(calls, 1);
 });
 
 test('assembles a long translated paragraph without losing its link, headline or numerals', async () => {
   const title = 'নতুন এক গবেষণায় দূরের গ্রহে বরফের উপস্থিতির প্রমাণ পেলেন বিজ্ঞানীরা';
-  const source = 'The researchers measured the distance. '.repeat(65) + 'They observed 12 planets.';
+  const source = 'The researchers measured the distance. '.repeat(165) + 'They observed 12 planets.';
   let calls = 0;
-  const ai = createWorkersAI(env, async (_url, options) => {
-    const { messages } = JSON.parse(String(options?.body));
-    const { segments, existingHeadline } = JSON.parse(messages[1].content);
+  const ai = createGemini(env, async (_url, options) => {
+    const { instruction, input, generationConfig } = inspect(options);
+    const { segments, existingHeadline } = input;
     assert.equal(existingHeadline, calls++ ? title : undefined);
-    assert.ok(segments[0].text.length <= 1800);
+    assert.ok(segments[0].text.length <= 6000);
     return success({ title, texts: segments.map(({ id, text }: { id: number; text: string }) =>
       ({ id, text: text.replaceAll('The researchers measured the distance.', 'গবেষকেরা দূরত্ব মেপেছেন।').replace('They observed 12 planets.', 'তাঁরা ১২টি গ্রহ দেখেছেন।') })) });
   });
@@ -138,7 +122,7 @@ test('assembles a long translated paragraph without losing its link, headline or
   ] }], signal);
   assert.equal(calls, 2);
   assert.equal(result.title, title);
-  assert.deepEqual(result.translation, ['গবেষকেরা দূরত্ব মেপেছেন। '.repeat(65) + 'তাঁরা ১২টি গ্রহ দেখেছেন।']);
+  assert.deepEqual(result.translation, ['গবেষকেরা দূরত্ব মেপেছেন। '.repeat(165) + 'তাঁরা ১২টি গ্রহ দেখেছেন।']);
   assert.deepEqual(result.body, [{ type: 'paragraph', content: [{ text: result.translation[0], href, marks: ['bold'] }] }]);
 });
 
@@ -170,9 +154,9 @@ test('checks numerals per paragraph and blocks repeated link text', () => {
 test('translates image text once, leaving code and links untouched', async () => {
   const src = 'https://example.org/photo.jpg';
   const alt = 'Ice on the surface';
-  const ai = createWorkersAI(env, async (_url, options) => {
-    const { messages } = JSON.parse(String(options?.body));
-    const { segments } = JSON.parse(messages[1].content);
+  const ai = createGemini(env, async (_url, options) => {
+    const { instruction, input, generationConfig } = inspect(options);
+    const { segments } = input;
     assert.deepEqual(segments.map((s: Segment) => s.field), ['text', 'text', 'alt', 'credit']);
     return success({ title: headline + ' — গবেষণা', texts: ['বরফের সন্ধান', 'গ্রহের ছবি', 'পৃষ্ঠে বরফ', 'ছবি NASA'].map((text, id) => ({ text, id })) });
   });
@@ -191,12 +175,12 @@ test('translates image text once, leaving code and links untouched', async () =>
 test('repairs an invalid headline separately without translating the article again', async () => {
   const requests: string[] = [];
   const lead = 'গবেষকেরা গ্রহটির পৃষ্ঠে বরফের উপস্থিতির প্রমাণ পেয়েছেন।';
-  const ai = createWorkersAI(env, async (_url, options) => {
-    const { response_format, messages } = JSON.parse(String(options?.body));
-    const operation = response_format.json_schema.name;
+  const ai = createGemini(env, async (_url, options) => {
+    const { instruction, input, generationConfig } = inspect(options);
+    const operation = generationConfig.responseJsonSchema.properties.texts ? 'translation' : 'headline';
     requests.push(operation);
     if (operation === 'headline') {
-      assert.equal(JSON.parse(messages[1].content).lead, lead);
+      assert.equal(input.lead, lead);
       return success({ title: headline + ' — গবেষণা' });
     }
     return success({ title: 'গ্রহে বরফ', texts: [{ id: 0, text: lead }] });
@@ -211,9 +195,9 @@ test('repairs an invalid headline separately without translating the article aga
 
 test('requests all linked spans of a missing paragraph and retains verified neighbours', async () => {
   const seen: number[][] = [];
-  const ai = createWorkersAI(env, async (_url, options) => {
-    const { messages } = JSON.parse(String(options?.body));
-    const { segments } = JSON.parse(messages[1].content);
+  const ai = createGemini(env, async (_url, options) => {
+    const { instruction, input, generationConfig } = inspect(options);
+    const { segments } = input;
     seen.push(segments.map((item: Segment) => item.id));
     if (seen.length === 1) {
       return success({ title: headline, texts: [{ id: 0, text: 'পর্যবেক্ষণ' }, { id: 1, text: 'এটি দেখেছে' }] });

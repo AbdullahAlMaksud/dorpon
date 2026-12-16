@@ -8,8 +8,7 @@ export const databaseEnvSchema = z.object({
 const schema = databaseEnvSchema.extend({
   HOST: z.string().default('0.0.0.0'),
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
-  CLOUDFLARE_ACCOUNT_ID: z.string().trim().regex(/^[0-9a-f]{32}$/i),
-  CLOUDFLARE_API_TOKEN: z.string().trim().min(1),
+  GEMINI_API_KEY: z.string().trim().min(1),
   API_SECRET: z.string().min(32),
   CORS_ORIGINS: z.string().default('http://localhost:3000').transform((value, context) => {
     const origins = value.split(',').map((origin) => origin.trim()).filter(Boolean);
@@ -33,7 +32,7 @@ const schema = databaseEnvSchema.extend({
   PIPELINE_TOP_LIMIT: z.coerce.number().int().min(1).max(50).default(4).transform((value) => Math.min(value, 4)),
   PIPELINE_MAX_SECONDS: z.coerce.number().int().min(60).max(1800).default(1200),
   PIPELINE_COOLDOWN_SECONDS: z.coerce.number().int().min(30).max(3600).default(300),
-  AI_REQUEST_INTERVAL_MS: z.coerce.number().int().min(1000).max(60000).default(7000),
+  AI_REQUEST_INTERVAL_MS: z.coerce.number().int().min(1000).max(60000).default(10000),
   PIPELINE_LEASE_SECONDS: z.coerce.number().int().min(60).max(1800).default(300),
 });
 

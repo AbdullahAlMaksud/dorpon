@@ -23,7 +23,7 @@ export function NewsCard({ article, variant = 'standard' }: Props) {
         <div className="story-meta">
           {!brief && <span className="section-tag">{article.topic ? scienceTopics[article.topic] : categories[category]}</span>}
           <time dateTime={publishedDate}>{brief && <Clock3 size={14} />}{formatNewsDate(publishedDate)}</time>
-          {lead && sourceCount > 1 && <span>{banglaNumber.format(sourceCount)}টি সংবাদসূত্র</span>}
+          {lead && sourceCount > 1 && <span>{banglaNumber.format(sourceCount)}টি {category === 'facts' ? 'তথ্যসূত্র' : 'সংবাদসূত্র'}</span>}
           {!brief && <SaveButton id={id} title={title} />}
         </div>
         <Heading><Link href={'/article/' + id}>{title}</Link></Heading>

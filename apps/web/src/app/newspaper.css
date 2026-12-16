@@ -198,8 +198,8 @@
   .site-container, .site-container.article-reader { padding-inline: 16px; }
   .masthead { padding-block: 12px; }
   .brand-wordmark { width: 110px; }
-  .paper-nav { height: 48px; gap: clamp(11px,4vw,24px); }
-  .nav-tools { gap: 12px; }
+  .paper-nav { height: 48px; gap: clamp(6px,calc(10vw - 25px),24px); }
+  .nav-tools { gap: clamp(6px,calc(10vw - 25px),12px); }
   .nav-tools button + button::before { display: none; }
   .edition { padding-top: 18px; }
   .lead h1 { font-size: 27px; }

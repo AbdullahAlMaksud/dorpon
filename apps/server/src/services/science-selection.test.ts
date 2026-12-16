@@ -19,7 +19,8 @@ test('new multi-publisher reporting takes precedence even over a popular discove
     category: 'science', sourceCount: 2, fresh, stored: undefined, publishedDate: fresh[0]!.publishedDate,
     originalSources: fresh.map(({ name, url }) => ({ name, url })),
   }], [[item('other', { discovery: true, views: 9000 })]], 4, signal);
-  assert.equal(ranked.length, 1);
+  assert.equal(ranked.length, 2);
+  assert.equal(ranked[1]?.sourceCount, 1);
   assert.equal(ranked[0]?.sourceCount, 2);
 });
 

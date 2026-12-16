@@ -8,7 +8,7 @@ Dorpon collects news from international RSS feeds, groups coverage of the same e
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-3-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
 [![MongoDB](https://img.shields.io/badge/MongoDB-Database-47A248?style=for-the-badge&logo=mongodb&logoColor=white)](https://www.mongodb.com/)
-[![Workers AI](https://img.shields.io/badge/Cloudflare-Workers_AI-F38020?style=for-the-badge&logo=cloudflare&logoColor=white)](https://developers.cloudflare.com/workers-ai/)
+[![Gemini](https://img.shields.io/badge/Google-Gemini-4285F4?style=for-the-badge)](https://ai.google.dev/gemini-api/docs/pricing)
 
 ---
 
@@ -57,18 +57,19 @@ dorpon/
 
 - **Science news from six publishers.** The approved feeds include ScienceAlert, Live Science, BBC Science Focus, Popular Science, Quanta Magazine, and Phys.org.
 - **Manual refresh.** Select **নতুন খবর** to start collection and follow progress. Without a web API secret the button opens the latest published stories.
-- **Two collection modes.** The standard run prioritizes new events covered by multiple publishers in the past 24 hours. If none qualify, it selects up to four new science stories, preferring reported discoveries, then higher publisher-supplied RSS view counts, then position on [Phys.org’s daily popular list](https://phys.org/sort/popular/1d/). The chart is a popularity signal. Shares and comments are never counted as views. Unranked single-source stories without evidence of a discovery are skipped. The separate manual latest-news option can select one recent science story per publisher.
+- **Two collection modes.** The standard run prioritizes new events covered by multiple publishers in the past 24 hours. Remaining science places are filled by reported discoveries, then higher publisher-supplied RSS view counts, then position on [Phys.org’s daily popular list](https://phys.org/sort/popular/1d/). The chart is a popularity signal. Shares and comments are never counted as views. Unranked single-source stories without evidence of a discovery are skipped. The separate manual latest-news option can select one recent science story per publisher.
 - **Science topics.** The science filter assigns one topic to each story. Readers can filter by physics, chemistry, biology, mathematics, space, Earth and environment, health, archaeology or other science. At startup, the API fills missing topics using original headline keywords. This leaves existing topic assignments and modification dates intact.
 - **Bangla article translation.** The pipeline preserves supported source structure, including headings, links, quotes, and lists. The editor translates image descriptions and credits alongside the complete report. It checks segment coverage, numerals per text group, English prose, repeated link text and suspiciously short passages. Each batch contains up to 16 spans and 1,800 source characters. A failed batch gets up to two retries. When individual paragraphs fail validation, only those paragraphs are requested again. A separate headline request can repair the title without retranslating the report. Other selected stories get their first turn before an alternate publisher is tried. The reader links to the original reporting.
 - **Customizable reader.** Search headlines, bookmark stories in the browser, switch between grid and list views, and adjust text size, reading width, spacing, and theme. Noto Serif Bengali is the default. Readers can choose Bornomala Vintage for headlines and articles.
-- **Automatic and manual refresh.** The schedule and reader visits start a background job if no completed run started on the current local date has inserted a new article. Empty runs, metadata updates and reused translations allow a retry after cooldown. The reader also offers manual runs and shows their progress.
+- **Shared daily limits.** Cron, visits, manual refresh, latest mode and MCP use the same lease. Up to four new science articles and two features can be inserted per Dhaka day. The edition uses first insertion time, with a unique per-section slot on each new article. Partial runs can resume after cooldown. Old articles and metadata edits do not consume new places.
+- **জানা-অজানা** (`?category=facts`). The [editorial queue](apps/server/src/services/features.service.ts) accepts original features with stable keys, two sources and optional reviewed translations. Add any new reference hosts to the feature pattern in news.service.ts. Once the queue is empty the API checks public-domain [Met highlights](https://metmuseum.github.io/) against Wikidata object and accession IDs. Mismatched records are skipped. This checks catalog identity, not independent verification of every descriptive claim. No Reader’s Digest or ThoughtCo scraping.
 - **REST and MCP access.** External clients can read published news, and authorized clients can run the pipeline or register an approved feed.
 
 ---
 
 ### Adding sections
 
-The active sections come from [approved feeds](packages/shared/src/constants/news-sources.ts). Give each publisher domain a single category from [the category registry](packages/shared/src/constants/categories.ts). The pipeline filters reports and reconciles duplicate coverage within each section. The ranked run applies its story limit across all sections. Check article extraction and translation for each new publisher before enabling its feed.
+The active sections come from [approved feeds](packages/shared/src/constants/news-sources.ts). Give each publisher domain a single category from [the category registry](packages/shared/src/constants/categories.ts). The pipeline filters reports and reconciles duplicate coverage within each section. Each section has its own cap. Check article extraction and translation for each new publisher before enabling its feed.
 
 ## Tech Stack
 
@@ -76,7 +77,7 @@ The active sections come from [approved feeds](packages/shared/src/constants/new
 |---|---|
 | Web reader | Next.js 16 App Router, React 19, Tailwind CSS 3, Radix UI, and Lucide React |
 | Backend | Node.js, Hono, Mongoose, and MongoDB |
-| News processing | RSS Parser, Cheerio, Cloudflare Workers AI structured output, and node-cron |
+| News processing | RSS Parser, Cheerio, Gemini structured output, and node-cron |
 | Shared validation | TypeScript 5 and Zod 4 |
 | Workspace tooling | pnpm 10, Turborepo, and Node.js test runner |
 | Production | Vercel for the reader, Render for the API and pipeline |
@@ -89,7 +90,7 @@ The active sections come from [approved feeds](packages/shared/src/constants/new
 
 - [Node.js](https://nodejs.org/) 24.x or 22.12+ on the 22.x line
 - [pnpm](https://pnpm.io/installation) 10.34.9, as pinned in the root manifest
-- A reachable MongoDB instance and a [Cloudflare Workers Free account with a Workers AI API token](https://developers.cloudflare.com/workers-ai/get-started/rest-api/)
+- A reachable MongoDB instance and a [free Gemini API project](https://aistudio.google.com/api-keys)
 
 ### Initial Monorepo Setup
 
@@ -103,7 +104,7 @@ For **reader-only development**, set `NEWS_API_URL` in `apps/web/.env.local` to 
 
 For **local collection and translation** follow these steps.
 
-1. Copy [apps/server/.env.example](apps/server/.env.example) to `apps/server/.env`. Set `MONGODB_URI`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, and an `API_SECRET` of at least 32 characters.
+1. Copy [apps/server/.env.example](apps/server/.env.example) to `apps/server/.env`. Set `MONGODB_URI`, `GEMINI_API_KEY`, and an `API_SECRET` of at least 32 characters.
 2. Copy [apps/web/.env.example](apps/web/.env.example) to `apps/web/.env.local`. Set `SITE_URL=http://localhost:3000`, keep `NEWS_API_URL=http://127.0.0.1:4000`, and use the same `API_SECRET`.
 3. Start the reader and API from the repository root.
 
@@ -135,7 +136,8 @@ Open the [local reader](http://localhost:3000). The backend registers the defaul
 | Service | Setting | Purpose |
 |---|---|---|
 | API | `MONGODB_URI` | MongoDB connection string. |
-| API | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Cloudflare account ID and account-scoped Workers AI token. The API uses `@cf/google/gemma-4-26b-a4b-it` and temporarily switches to `@cf/qwen/qwen3-30b-a3b-fp8` on capacity or rate errors. Confirmed daily quota failures pause automatic requests until 00:00 UTC. |
+| API | `GEMINI_API_KEY` | Render only. Select an unbilled project. The backend calls `gemini-3.5-flash-lite` directly and pauses on confirmed daily provider exhaustion until Pacific midnight. |
+| API | `AI_REQUEST_INTERVAL_MS` | Default 10000. Retries and all job modes share a MongoDB budget of 25 generation requests per Dhaka day. |
 | API and reader | `API_SECRET` | Shared server-side secret for protected pipeline requests. |
 | API | `CORS_ORIGINS` | Comma-separated browser origins allowed by the API. |
 | API | `PIPELINE_CRON`, `PIPELINE_TIMEZONE` | Schedule for the running backend. The defaults are 07:00 in `Asia/Dhaka`. |
@@ -164,7 +166,7 @@ Connect MCP clients with Streamable HTTP at `/mcp` on the configured API. The se
 
 - **Render** builds and runs the backend from `main` using [render.yaml](render.yaml). Free-tier idling can delay a first request and prevent an in-process scheduled run while the service is asleep. Previously saved articles remain available after the API wakes.
 - **Vercel** serves the reader from `apps/web` using [apps/web/vercel.json](apps/web/vercel.json). Set `NEWS_API_URL`, the same `API_SECRET` as Render, and a separate random `CRON_SECRET` in production before deploying. [Vercel Cron](https://vercel.com/docs/cron-jobs/manage-cron-jobs) calls `GET /api/news-refresh` at 01:00 UTC (07:00 Dhaka, within the hour on Hobby). The authorized call wakes the API and starts the same guarded refresh as a visit. Update the UTC cron expression separately if the backend schedule changes. From the linked repository root, run `vercel deploy --prod --scope al-maksud-labs` to deploy the production reader.
-- **Cloudflare Workers AI.** Set the account ID and token in the Render service environment before deploying the backend. Use the Workers Free plan for a hard daily limit of 10,000 Neurons. The allowance resets at 00:00 UTC. Check usage in the Workers AI dashboard. [Pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)
+- **Gemini.** Use a [free-tier project](https://ai.google.dev/gemini-api/docs/pricing) without billing. Submit only public material that can be processed under the [unpaid service terms](https://ai.google.dev/gemini-api/terms). The app does not enable billing or fall back to a paid provider.
 
 ---
 

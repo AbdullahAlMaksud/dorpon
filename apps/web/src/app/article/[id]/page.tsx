@@ -96,7 +96,7 @@ export default async function ArticlePage({ params }: Props) {
         )}
         <Alert role="note" aria-label="অনুবাদ সম্পর্কে" className="mt-8 border-l-2 border-l-input bg-muted">
           <AlertDescription className="text-base leading-relaxed text-muted-foreground">
-            {article.translation.length > 0
+            {article.category === 'facts' ? 'তথ্যসূত্র মিলিয়ে দর্পণের জন্য লেখা এই ফিচারটি কৃত্রিম বুদ্ধিমত্তার সহায়তায় বাংলায় অনুবাদ করা হয়েছে।' : article.translation.length > 0
               ? 'এই প্রতিবেদনটি কৃত্রিম বুদ্ধিমত্তার সহায়তায় বাংলায় অনুবাদ করা হয়েছে। অনুবাদে ভুল বা অর্থগত অসংগতি থাকতে পারে।'
               : 'এই লেখাটি কৃত্রিম বুদ্ধিমত্তার সহায়তায় তৈরি বাংলা সারাংশ।'}
             {article.translation.some(looksUntranslated) && ' এই প্রতিবেদনের কিছু অংশ ইংরেজিতে রয়ে গেছে।'}
@@ -110,7 +110,7 @@ export default async function ArticlePage({ params }: Props) {
         <ArticleBody body={article.body} fallback={article.translation.length > 0 ? article.translation : article.summary} />
         <Separator />
         <section aria-labelledby="sources" className="pt-7">
-          <h2 id="sources" className="mb-4 text-xl font-semibold">মূল সংবাদসূত্র</h2>
+          <h2 id="sources" className="mb-4 text-xl font-semibold">{article.category === 'facts' ? 'তথ্যসূত্র' : 'মূল সংবাদসূত্র'}</h2>
           <ul className="flex flex-wrap gap-2">
             {article.originalSources.map((source) => (
               <li key={source.url}>

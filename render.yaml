@@ -15,9 +15,7 @@ services:
         value: "true"
       - key: MONGODB_URI
         sync: false
-      - key: CLOUDFLARE_ACCOUNT_ID
-        sync: false
-      - key: CLOUDFLARE_API_TOKEN
+      - key: GEMINI_API_KEY
         sync: false
       - key: API_SECRET
         generateValue: true

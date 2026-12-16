@@ -1,7 +1,7 @@
 export const siteName = 'দর্পণ';
 export const siteTagline = 'বিশ্বের খবর সহজ বাংলায়';
 export const siteTitle = siteName + ' - ' + siteTagline;
-export const siteDescription = 'দর্পণে পড়ুন বিশ্বের বিভিন্ন সংবাদমাধ্যম থেকে সংগৃহীত খবরের বাংলা অনুবাদ। প্রতিটি প্রতিবেদনের সঙ্গে থাকছে মূল সংবাদসূত্র।';
+export const siteDescription = 'দর্পণে পড়ুন বিজ্ঞানের সর্বশেষ খবর আর ইতিহাস, সংস্কৃতি ও দৈনন্দিন জীবনের জানা-অজানা। প্রতিটি লেখার সঙ্গে থাকছে তথ্যসূত্র।';
 
 const configuredUrl = new URL(process.env.SITE_URL ?? 'http://localhost:3000');
 if (!['http:', 'https:'].includes(configuredUrl.protocol) || configuredUrl.username || configuredUrl.password) {

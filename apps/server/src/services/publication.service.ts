@@ -1,0 +1,71 @@
+import { model, Schema } from 'mongoose';
+import { ArticleModel } from '../models/article.model.js';
+import { AppError, isDuplicateKey } from '../middleware/error.middleware.js';
+
+const dhaka = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Dhaka' });
+const pacific = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Los_Angeles' });
+export const limits = { science: 4, facts: 2 } as const;
+type Section = keyof typeof limits;
+
+export function edition(date: Date) {
+  const day = dhaka.format(date);
+  const start = new Date(day + 'T00:00:00+06:00');
+  return { day, start, end: new Date(+start + 86400000) };
+}
+
+// Count pre-migration articles too. A source's dateline and subsequent edits
+// must never change the edition that consumed this place.
+export async function dailyCounts(date: Date) {
+  const { start, end } = edition(date);
+  const rows = await ArticleModel.aggregate<{ _id: Section; count: number }>([
+    { $match: { createdAt: { $gte: start, $lt: end }, category: { $in: Object.keys(limits) } } },
+    { $group: { _id: '$category', count: { $sum: 1 } } },
+  ]);
+  const counts = { science: 0, facts: 0 };
+  for (const row of rows) counts[row._id] = row.count;
+  return counts;
+}
+
+export function nextSlot(category: Section, count: number, now: Date) {
+  if (count >= limits[category]) return null;
+  return { category, editionDay: edition(now).day, editionSlot: count + 1, createdAt: now };
+}
+
+// The shared pipeline lease serializes writers. A unique Mongo index on the
+// article itself also guards against a stale writer. No reservation can leak.
+export async function publish(category: Section, story: Record<string, unknown>) {
+  const now = new Date();
+  const counts = await dailyCounts(now);
+  const insertedAt = new Date();
+  if (edition(now).day !== edition(insertedAt).day) return null;
+  const slot = nextSlot(category, counts[category], insertedAt);
+  if (!slot) return null;
+  try {
+    return await ArticleModel.create({ ...story, ...slot, ...(category === 'facts' ? { publishedDate: insertedAt } : {}) });
+  } catch (error) {
+    if (isDuplicateKey(error)) return null;
+    throw error;
+  }
+}
+
+const Budget = model('GeminiBudget', new Schema({
+  _id: String, calls: Number,
+}, { versionKey: false }));
+export const dailyRequests = 25;
+export async function reserveGeminiRequest() {
+  try {
+    await Budget.updateOne({ _id: dhaka.format(new Date()), calls: { $lt: dailyRequests } },
+      { $inc: { calls: 1 } }, { upsert: true });
+  } catch (error) {
+    if (!isDuplicateKey(error)) throw error;
+    throw new AppError(429, 'AI_LOCAL_BUDGET', 'আজকের অনুবাদের সীমা শেষ হয়েছে।');
+  }
+}
+
+export function providerReset(now: number) {
+  const today = pacific.format(now);
+  // Find the next Pacific midnight, including both daylight saving changes.
+  let time = Math.floor(now / 3600000) * 3600000;
+  while (pacific.format(time) === today) time += 3600000;
+  return time;
+}

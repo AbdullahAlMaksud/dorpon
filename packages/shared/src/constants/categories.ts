@@ -3,10 +3,11 @@ export const categories = {
   world: 'আন্তর্জাতিক',
   business: 'অর্থনীতি',
   science: 'বিজ্ঞান',
+  facts: 'জানা-অজানা',
   sports: 'খেলাধুলা',
 } as const;
 
-export const categoryKeys = ['technology', 'world', 'business', 'science', 'sports'] as const;
+export const categoryKeys = ['technology', 'world', 'business', 'science', 'facts', 'sports'] as const;
 export type Category = (typeof categoryKeys)[number];
 
 export const scienceTopics = {

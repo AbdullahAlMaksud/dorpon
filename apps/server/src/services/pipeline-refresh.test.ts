@@ -23,6 +23,7 @@ function harness() {
   let clock = Date.UTC(2026, 10, 30);
   const records: RecordJob[] = [];
   let leased = false;
+  let full = false;
   let executions = 0;
   let failReads = false;
   let work: () => Promise<void> = async () => undefined;
@@ -60,9 +61,10 @@ function harness() {
   };
   function runner() {
     return createPipelineRunner({ PIPELINE_MAX_SECONDS: 600, PIPELINE_COOLDOWN_SECONDS: 300, PIPELINE_LEASE_SECONDS: 300, PIPELINE_TIMEZONE: 'Asia/Dhaka' },
-      async () => { executions++; await work(); return result; }, {
+      async () => { executions++; await work(); full = true; return result; }, {
         // The test double implements the Mongo operations this runner uses; no database or AI is contacted.
         jobs: store as unknown as typeof PipelineJobModel, lease, now: () => clock,
+        counts: async () => full ? { science: 4, facts: 2 } : { science: 1, facts: 0 },
       });
   }
   function seed(age: number, stage: PipelineJob['stage'] = 'completed', cooldown = 0) {
@@ -73,16 +75,25 @@ function harness() {
       processed: 0, total: 0, saved: 0, articleIds: [], ...(stage === 'completed' ? { result: { ...result } } : {}),
     });
   }
-  return { records, runner, seed, executions: () => executions,
+  return { records, runner, seed, fill: () => { full = true; }, executions: () => executions,
     advance: (ms: number) => { clock += ms; }, hold: (task: () => Promise<void>) => { work = task; },
     failReads: () => { failReads = true; } };
 }
 
-test('a publication today suppresses automatic AI work even after a later failure', async () => {
-  const h = harness(); h.seed(3600000); h.seed(60000, 'failed');
+test('a full edition today suppresses automatic AI work even after a later failure', async () => {
+  const h = harness(); h.seed(3600000); h.fill(); h.seed(60000, 'failed');
   const runner = h.runner();
   assert.equal((await runner.ensureFresh()).reason, 'fresh');
   assert.equal(h.executions(), 0); assert.equal(h.records.length, 2);
+  await runner.stop();
+});
+
+test('a partial edition allows a later refresh even on the same local day', async () => {
+  const h = harness(); h.seed(3600000);
+  const runner = h.runner();
+  assert.equal((await runner.ensureFresh()).reason, 'started');
+  await setImmediate();
+  assert.equal(h.executions(), 1);
   await runner.stop();
 });
 
@@ -138,13 +149,13 @@ test('a failed run retains its cooldown and becomes retryable after the cooldown
   await runner.stop();
 });
 
-test('a confirmed daily quota failure pauses automatic work until midnight UTC', async () => {
+test('a confirmed daily quota failure pauses automatic work until Pacific midnight', async () => {
   const h = harness(); h.advance(9 * 3600000);
   h.hold(async () => { throw new AppError(429, 'AI_QUOTA_EXHAUSTED', 'Daily allocation exhausted'); });
   const runner = h.runner();
   await assert.rejects(runner.run(), { code: 'AI_QUOTA_EXHAUSTED' });
   await setImmediate();
-  h.advance(15 * 3600000 - 1);
+  h.advance(23 * 3600000 - 1);
   assert.equal((await runner.ensureFresh()).reason, 'cooldown');
   h.hold(async () => undefined);
   h.advance(1);
@@ -161,7 +172,7 @@ test('database failures do not masquerade as fresh news', async () => {
 });
 
 test('the refresh endpoint requires the API secret and GET requests never start work', async () => {
-  const h = harness(); h.seed(60000); const runner = h.runner();
+  const h = harness(); h.seed(60000); h.fill(); const runner = h.runner();
   const app = new Hono(); app.onError(errorMiddleware); app.route('/pipeline', pipelineRoutes(runner, 'test-secret'));
   assert.equal((await app.request('/pipeline/refresh', { method: 'POST' })).status, 401);
   assert.equal((await app.request('/pipeline/refresh', { headers: { 'x-api-secret': 'test-secret' } })).status, 404);

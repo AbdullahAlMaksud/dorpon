@@ -14,7 +14,7 @@ import { Progress } from '@/components/ui/progress';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 
 const steps = [
-  { key: 'scraping', label: 'খবর সংগ্রহ' },
+  { key: 'scraping', label: 'জানা-অজানা ও খবর সংগ্রহ' },
   { key: 'filtering', label: 'খবর বাছাই' },
   { key: 'grouping', label: 'একই ঘটনার খবর মেলানো' },
   { key: 'translating', label: 'পূর্ণ বাংলা অনুবাদ' },
@@ -34,7 +34,7 @@ export function PipelinePanel({ onArticleOpen }: { onArticleOpen?: () => void })
   const displayedSteps = job?.mode === 'latest' ? steps.filter(({ key }) => key !== 'grouping') : steps;
   const activeStep = displayedSteps.findIndex(({ key }) => key === job?.stage);
   const fallbackAvailable = job?.mode === 'trending' && !job.fallbackUsed &&
-    ['completed', 'failed', 'timed-out'].includes(job.stage) && job.saved < 4;
+    job.stage === 'completed' && job.saved < 6;
 
   useEffect(() => {
     let cancelled = false;
@@ -101,7 +101,7 @@ export function PipelinePanel({ onArticleOpen }: { onArticleOpen?: () => void })
           <div>
             <h2 className="text-xl font-semibold">নতুন খবর আনুন</h2>
             <p className="mt-2 max-w-2xl text-base leading-relaxed text-muted-foreground">
-              গত ২৪ ঘণ্টার সর্বোচ্চ ৪টি খবর। একাধিক সংবাদমাধ্যমে একই নতুন খবর না মিললে নতুন আবিষ্কার বা জনপ্রিয় বিজ্ঞান প্রতিবেদন বাছাই করা হয়।
+              ঢাকা সময় অনুযায়ী প্রতিদিন সর্বোচ্চ ৪টি বিজ্ঞান প্রতিবেদন ও ২টি জানা-অজানা প্রকাশিত হয়। বিজ্ঞানে একাধিক উৎসে পাওয়া খবর, নতুন আবিষ্কার ও জনপ্রিয় প্রতিবেদন অগ্রাধিকার পায়।
             </p>
           </div>
           <Button type="button" onClick={() => void start()}
@@ -131,15 +131,14 @@ export function PipelinePanel({ onArticleOpen }: { onArticleOpen?: () => void })
             <div role="status" aria-live="polite" className="mt-4 text-base leading-relaxed">
               {running && (job.stage === 'translating'
                 ? banglaNumber.format(job.processed) + '/' + banglaNumber.format(job.total) + 'টি খবরের কাজ শেষ। অনুবাদ চলছে…'
-                : 'ধাপে ধাপে কাজ চলছে। প্রস্তুত হলেই খবরগুলো নিচে দেখা যাবে।')}
+                : 'ধাপে ধাপে কাজ চলছে। প্রস্তুত হলেই লেখাগুলো নিচে দেখা যাবে।')}
               {job.stage === 'completed' && job.mode === 'trending' && (
-                (job.result?.singleSourceStories ? 'একাধিক উৎসে নতুন খবর না মেলায় আবিষ্কার বা জনপ্রিয়তার ভিত্তিতে বাছাই করা হয়েছে। ' : '') +
+                (job.result?.singleSourceStories ? 'নতুন আবিষ্কার বা জনপ্রিয়তার ভিত্তিতেও খবর বাছাই করা হয়েছে। ' : '') +
                 (job.total === 0 ? 'এবার অনুবাদের উপযোগী নতুন খবর পাওয়া যায়নি।'
                   : banglaNumber.format(job.total) + 'টি খবরের মধ্যে ' + banglaNumber.format(job.saved) + 'টি প্রস্তুত।')
               )}
               {job.stage === 'completed' && job.mode === 'latest' && (
                 banglaNumber.format(job.saved) + 'টি সর্বশেষ খবর পড়ার জন্য প্রস্তুত।' +
-                (job.saved < 6 ? ' ছয়টি পোর্টালের সবগুলো থেকে সম্পূর্ণ খবর প্রস্তুত করা যায়নি।' : '') +
                 ((job.result?.unchangedArticles ?? 0) > 0 ? ' আগে অনুবাদ করা খবরও এই তালিকায় আছে।' : '')
               )}
               {(job.stage === 'failed' || job.stage === 'timed-out') && (job.saved
@@ -150,11 +149,11 @@ export function PipelinePanel({ onArticleOpen }: { onArticleOpen?: () => void })
             {fallbackAvailable && (
               <Alert role="note" className="mt-4">
                 <AlertDescription className="text-base leading-relaxed text-muted-foreground">
-                  একাধিক পোর্টাল ও ২৪ ঘণ্টার শর্ত বাদ দিয়ে প্রতি পোর্টালের সর্বশেষ একটি করে প্রতিবেদন নিতে পারেন।
+                  দৈনিক সীমার মধ্যে জায়গা থাকলে ২৪ ঘণ্টার শর্ত ছাড়াই পোর্টালগুলোর সর্বশেষ বিজ্ঞান প্রতিবেদন খুঁজতে পারেন।
                 </AlertDescription>
                 <Button type="button" variant="outline" disabled={busy || running} onClick={() => void start('latest')}
                   className="mt-4 h-auto min-h-11 whitespace-normal py-2 text-base">
-                  {busy ? 'শুরু হচ্ছে…' : 'প্রতি পোর্টাল থেকে সর্বশেষ খবর নিন'}
+                  {busy ? 'শুরু হচ্ছে…' : 'সর্বশেষ খবর খুঁজুন'}
                 </Button>
               </Alert>
             )}

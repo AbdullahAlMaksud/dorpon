@@ -22,6 +22,9 @@ type NewsRow = {
 const approvedArticlePattern = '^https?://(?:[a-z0-9-]+\\.)*(' +
   newsSources.map(({ domain }) => domain.replaceAll('.', '\\.')).join('|') + ')/';
 
+const featurePattern = '^https://(about[.]usps[.]com|postalmuseum[.]si[.]edu|www[.]usgs[.]gov|doc[.]esri[.]com|www[.]metmuseum[.]org|www[.]wikidata[.]org)/';
+const sourcePattern = { $cond: [{ $eq: ['$category', 'facts'] }, featurePattern, approvedArticlePattern] };
+
 function toPreview(article: NewsRow) {
   const paragraph = article.translation?.find((text) => /[\u0980-\u09ff]/u.test(text)) ??
     article.summary.find((text) => /[\u0980-\u09ff]/u.test(text)) ?? article.title;
@@ -49,19 +52,22 @@ async function rankedRows({ category, topic, limit, page, q, sort }: NewsQuery) 
     category: { $in: activeCategories.filter((key) => !category || key === category) },
     ...(topic ? { topic } : {}),
     'translation.0': { $exists: true },
-    'translatedSource.url': { $regex: approvedArticlePattern, $options: 'i' },
+    $or: [
+      { category: 'science', 'translatedSource.url': { $regex: approvedArticlePattern, $options: 'i' } },
+      { category: 'facts', selectionMode: 'feature', featureKey: { $type: 'string' } },
+    ],
     ...(q ? { $expr: { $gte: [{ $indexOfCP: ['$title', { $literal: q }] }, 0] } } : {}),
   };
   return ArticleModel.aggregate<NewsRow>([
     { $match: filter },
     { $set: { originalSources: { $filter: {
       input: '$originalSources', as: 'source',
-      cond: { $regexMatch: { input: '$$source.url', regex: filter['translatedSource.url'].$regex, options: 'i' } },
+      cond: { $regexMatch: { input: '$$source.url', regex: sourcePattern, options: 'i' } },
     } } } },
     { $set: { sourceCount: { $size: { $setUnion: [{ $map: {
       input: '$originalSources', as: 'source',
       in: { $let: {
-        vars: { publisher: { $regexFind: { input: '$$source.url', regex: approvedArticlePattern, options: 'i' } } },
+        vars: { publisher: { $regexFind: { input: '$$source.url', regex: sourcePattern, options: 'i' } } },
         in: { $toLower: { $arrayElemAt: ['$$publisher.captures', 0] } },
       } },
     } }, []] } } } },
@@ -95,7 +101,12 @@ export async function getTrendingNews(category: NewsQuery['category'], limit: nu
 
 export async function findArticle(id: string) {
   const article = await ArticleModel.findById(id).lean();
-  if (!article || !activeCategories.includes(article.category) || !approvedNewsSource(article.translatedSource?.url ?? '')) {
+  if (article?.category === 'facts' && article.selectionMode === 'feature' && article.featureKey) {
+    const originalSources = article.originalSources.filter(({ url }) => new RegExp(featurePattern, 'i').test(url));
+    const sourceCount = new Set(originalSources.map(({ url }) => new URL(url).hostname)).size;
+    if (sourceCount >= 2 && article.translation.length) return toArticle({ ...article, originalSources, sourceCount });
+  }
+  if (!article || article.category !== 'science' || !activeCategories.includes(article.category) || !approvedNewsSource(article.translatedSource?.url ?? '')) {
     throw new AppError(404, 'ARTICLE_NOT_FOUND', 'Article not found');
   }
   const originalSources = article.originalSources.filter(({ url }) => approvedNewsSource(url));
