@@ -1,10 +1,11 @@
 import { model, Schema } from 'mongoose';
+import { dailyLimits as limits, dailyLongTarget, dailyTotal, longArticleWords } from '@dorpon/shared';
 import { ArticleModel } from '../models/article.model.js';
 import { AppError, isDuplicateKey } from '../middleware/error.middleware.js';
 
 const dhaka = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Dhaka' });
 const pacific = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Los_Angeles' });
-export const limits = { science: 4, facts: 2 } as const;
+export { limits };
 type Section = keyof typeof limits;
 
 export function edition(date: Date) {
@@ -17,13 +18,22 @@ export function edition(date: Date) {
 // must never change the edition that consumed this place.
 export async function dailyCounts(date: Date) {
   const { start, end } = edition(date);
-  const rows = await ArticleModel.aggregate<{ _id: Section; count: number }>([
+  const rows = await ArticleModel.aggregate<{ _id: Section; count: number; long: number }>([
     { $match: { createdAt: { $gte: start, $lt: end }, category: { $in: Object.keys(limits) } } },
-    { $group: { _id: '$category', count: { $sum: 1 } } },
+    { $group: { _id: '$category', count: { $sum: 1 },
+      long: { $sum: { $cond: [{ $gte: ['$sourceWords', longArticleWords] }, 1, 0] } },
+    } },
   ]);
-  const counts = { science: 0, facts: 0 };
-  for (const row of rows) counts[row._id] = row.count;
+  const counts = { science: 0, facts: 0, long: 0 };
+  for (const row of rows) {
+    counts[row._id] = row.count;
+    counts.long += row.long;
+  }
   return counts;
+}
+
+export function shortSlots(counts: Awaited<ReturnType<typeof dailyCounts>>) {
+  return Math.max(0, dailyTotal - counts.science - counts.facts - Math.max(0, dailyLongTarget - counts.long));
 }
 
 export function nextSlot(category: Section, count: number, now: Date) {
@@ -33,9 +43,10 @@ export function nextSlot(category: Section, count: number, now: Date) {
 
 // The shared pipeline lease serializes writers. A unique Mongo index on the
 // article itself also guards against a stale writer. No reservation can leak.
-export async function publish(category: Section, story: Record<string, unknown>) {
+export async function publish(category: Section, story: Record<string, unknown> & { sourceWords: number }) {
   const now = new Date();
   const counts = await dailyCounts(now);
+  if (story.sourceWords < longArticleWords && !shortSlots(counts)) return null;
   const insertedAt = new Date();
   if (edition(now).day !== edition(insertedAt).day) return null;
   const slot = nextSlot(category, counts[category], insertedAt);

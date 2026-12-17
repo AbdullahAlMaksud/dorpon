@@ -1,14 +1,15 @@
 import type { Types } from 'mongoose';
 import type { Category, OriginalSource, CoverImage, ArticleBlock } from '@dorpon/shared';
-import { approvedNewsSource, newsSources, articleContentVersion } from '@dorpon/shared';
+import { approvedNewsSource, newsSources, articleContentVersion, dailyLongTarget, longArticleWords } from '@dorpon/shared';
 import type { PipelineProgress, PipelineResult, PipelineMode } from '@dorpon/shared';
 import type { AppEnv } from '../config/env.js';
 import { AppError } from '../middleware/error.middleware.js';
 import { ArticleModel } from '../models/article.model.js';
 import { createGemini } from './gemini.service.js';
 import type { GroupingEvidence } from './gemini.service.js';
-import { dailyCounts, limits, publish, reserveGeminiRequest } from './publication.service.js';
-import { featuresForToday, reviewedFeature } from './features.service.js';
+import { dailyCounts, limits, publish, reserveGeminiRequest, shortSlots } from './publication.service.js';
+import { featuresForToday, reviewedFeature, type Feature } from './features.service.js';
+import { collectFeatures, wordCount } from './publisher-features.js';
 import { createPipelineRunner } from './pipeline-job.service.js';
 import { addPopularityRanks, scrapeRecentArticles } from './scraper.service.js';
 import type { ScrapedArticle } from './scraper.service.js';
@@ -143,7 +144,7 @@ function rankGroups(groups: Evidence[][], storedUrls: Map<string, number>, topLi
     b.sourceCount - a.sourceCount ||
     b.publishedDate.getTime() - a.publishedDate.getTime() ||
     a.fresh[0]!.url.localeCompare(b.fresh[0]!.url),
-  ).slice(0, Math.min(topLimit, 4));
+  ).slice(0, topLimit);
 }
 
 function rankScienceAlternatives(groups: ScrapedArticle[][], limit: number): SelectedStory[] {
@@ -163,6 +164,14 @@ function rankScienceAlternatives(groups: ScrapedArticle[][], limit: number): Sel
 }
 
 type CategorizedStory = SelectedStory & { category: Category };
+
+// Input order already reflects editorial importance. Preserve that order within each length band.
+export function byLength<T extends { sourceWords: number }>(items: T[], longPublished: number) {
+  const long = items.filter(item => item.sourceWords >= longArticleWords);
+  const priority = long.splice(0, Math.max(0, dailyLongTarget - longPublished));
+  return [...priority, ...items.filter(item => item.sourceWords <= 700),
+    ...items.filter(item => item.sourceWords > 700 && item.sourceWords < longArticleWords), ...long];
+}
 
 export async function selectDailyStories(ranked: CategorizedStory[], alternatives: ScrapedArticle[][], limit: number, signal: AbortSignal) {
   ranked.sort((a, b) => Number(Boolean(a.stored)) - Number(Boolean(b.stored)) ||
@@ -218,23 +227,26 @@ export function createNewsPipeline(env: AppEnv) {
       unavailableSources: [],
     };
 
-    // Editorial features are independent of today's science feeds and ranking.
-    const features = await featuresForToday(now, featureLimit, signal);
-    result.selectedStories = features.length;
-    for (const feature of features) {
-      await report({ stage: 'scraping', total: features.length });
+    let featuresSaved = 0;
+    async function tryFeature(feature: Feature, sourceWords: number) {
+      if (sourceWords < longArticleWords && !shortSlots(counts)) return;
+      result.selectedStories++;
+      await report({ stage: 'scraping', total: result.selectedStories });
       try {
-        const translated = reviewedFeature(feature) ?? await ai.translateArticle(feature.title, feature.paragraphs.map(text => ({
-          type: 'paragraph', content: [{ text, marks: [] }],
-        })), signal);
+        const translated = reviewedFeature(feature) ?? await ai.translateArticle(feature.title, feature.body ??
+          feature.paragraphs.map(text => ({ type: 'paragraph', content: [{ text, marks: [] }] })), signal, feature.coverImages);
         signal.throwIfAborted();
         const created = await publish('facts', {
-          ...translated, summary: translated.translation.slice(0, 3),
-          coverImages: feature.image ? [{ src: feature.image, alt: translated.title, credit: feature.credit ?? 'The Metropolitan Museum of Art, CC0' }] : [],
-          featureKey: feature.key, selectionMode: 'feature', sourceCount: 2,
+          ...translated, sourceWords, summary: translated.translation.slice(0, 3),
+          ...(feature.image ? { coverImages: [{ src: feature.image, alt: translated.title, credit: feature.credit ?? 'The Metropolitan Museum of Art, CC0' }] } : {}),
+          ...(feature.sources.length === 1 ? { translatedSource: feature.sources[0] } : {}),
+          featureKey: feature.key, selectionMode: 'feature', sourceCount: feature.sources.length,
           originalSources: feature.sources, evidenceTitle: feature.title, evidenceSnippet: feature.paragraphs[0],
         });
         if (created) {
+          featuresSaved++;
+          counts.facts++;
+          if (sourceWords >= longArticleWords) counts.long++;
           result.articleIds.push(created._id.toString());
           result.insertedArticles++;
           result.savedArticles++;
@@ -248,15 +260,43 @@ export function createNewsPipeline(env: AppEnv) {
       await report({ processed: result.savedArticles + result.failedStories + result.unchangedArticles,
         saved: result.savedArticles, articleIds: [...result.articleIds] });
     }
+    if (featureLimit) {
+      const { features, active, failed } = await collectFeatures(now, signal);
+      result.scrapedArticles += features.length;
+      result.activeSources += active;
+      result.failedSources.push(...failed);
+      if (features.length) {
+        const ids = await ai.selectArticles('facts', features.map(item => ({
+          title: item.title, snippet: item.paragraphs.join(' ').slice(0, 500), date: '',
+        })), signal).catch(error => {
+          signal.throwIfAborted();
+          if (isProviderUnavailable(error)) throw error;
+          console.warn('Feature ranking unavailable');
+          return [];
+        });
+        result.excludedArticles += features.length - ids.length;
+        const queue = ids.map(id => features[id]!);
+        for (let attempt = 0; attempt < featureLimit + 3 && featuresSaved < featureLimit; attempt++) {
+          const item = byLength(queue, counts.long)[0];
+          if (!item || (item.sourceWords < longArticleWords && !shortSlots(counts))) break;
+          queue.splice(queue.indexOf(item), 1);
+          await tryFeature({ ...item, key: 'article:' + item.source.url, sources: [item.source] }, item.sourceWords);
+        }
+      }
+      const remaining = Math.min(featureLimit - featuresSaved, shortSlots(counts));
+      for (const item of await featuresForToday(now, remaining, signal)) {
+        await tryFeature(item, item.paragraphs.join(' ').split(/\s+/).length);
+      }
+    }
     if (!scienceLimit) return result;
     await report({ stage: 'scraping' });
     const scrape = await scrapeRecentArticles(now, signal, mode === 'latest').catch(error => {
       if (!(error instanceof AppError && error.code === 'FEEDS_UNAVAILABLE' && result.savedArticles)) throw error;
       return { articles: [], failedSources: newsSources.map(source => source.name), activeSources: 0 };
     });
-    result.scrapedArticles = scrape.articles.length;
-    result.activeSources = scrape.activeSources;
-    result.failedSources = scrape.failedSources;
+    result.scrapedArticles += scrape.articles.length;
+    result.activeSources += scrape.activeSources;
+    result.failedSources.push(...scrape.failedSources);
     if (scrape.articles.length === 0) {
       result.unavailableSources = newsSources.map(({ name }) => name);
       return result;
@@ -291,7 +331,6 @@ export function createNewsPipeline(env: AppEnv) {
 
     // Reconcile and group only within each section, then apply the run-wide limit.
     let ranked: CategorizedStory[] = [];
-    let reserves: CategorizedStory[] = [];
     const alternatives: ScrapedArticle[][] = [];
     if (mode !== 'latest') await report({ stage: 'grouping' });
     for (const [category, articles] of selected) {
@@ -312,7 +351,7 @@ export function createNewsPipeline(env: AppEnv) {
         ...articles.map((item) => ({ ...item, kind: 'fresh' as const })),
       ];
       const { groups, storedUrls } = await clusterEvidence(evidence, ai, signal);
-      ranked.push(...rankGroups(groups, storedUrls, scienceLimit).map((story) => ({ ...story, category })));
+      ranked.push(...rankGroups(groups, storedUrls, scienceLimit + 4).map((story) => ({ ...story, category })));
       if (category === 'science') {
         for (const group of groups) {
           // Never republish a known event or one of its other coverage links.
@@ -327,56 +366,52 @@ export function createNewsPipeline(env: AppEnv) {
         approvedNewsSource(fresh[0]!.url)?.domain === source.domain,
       )).map(({ name }) => name);
     } else {
-      ranked = await selectDailyStories(ranked, alternatives, scienceLimit + 3, signal);
-      reserves = ranked.splice(scienceLimit).filter(story => !story.stored);
-      result.singleSourceStories = ranked.filter(story => story.sourceCount === 1).length;
+      ranked = await selectDailyStories(ranked, alternatives, scienceLimit + 4, signal);
     }
-    if (mode === 'latest') ranked = ranked.filter(story => !story.stored).sort((a,b) => +b.publishedDate - +a.publishedDate).slice(0, scienceLimit);
-    result.selectedStories += ranked.length;
+    if (mode === 'latest') ranked = ranked.filter(story => !story.stored).sort((a,b) => +b.publishedDate - +a.publishedDate);
 
-    await report({ stage: 'translating', total: result.selectedStories });
-    // Give every selected story a first attempt before retrying another publisher
-    // for the same event. Otherwise a single slow story can consume the entire run.
-    const taskFor = (story: CategorizedStory) => ({
-      story,
-      candidates: [...story.fresh].sort((a, b) => b.snippet.length - a.snippet.length),
-    });
-    const pending = ranked.map(taskFor);
-    while (pending.length) {
-      const task = pending.shift()!;
-      const { category, stored, originalSources, sourceCount, publishedDate } = task.story;
-      const representative = task.candidates.shift()!;
-      try {
-        let translated: { title?: string; translation: string[]; body: ArticleBlock[]; translationVersion: number; translatedSource?: OriginalSource; coverImages?: CoverImage[] } | undefined = stored?.translationVersion === articleContentVersion && stored.body?.length && approvedNewsSource(stored.translatedSource?.url ?? '') ? {
-          translation: stored.translation ?? [], body: stored.body, translationVersion: articleContentVersion,
-          translatedSource: stored.translatedSource, coverImages: stored.coverImages,
-        } : undefined;
-        if (!translated) {
-          try {
-            const { body, coverImages } = await readArticlePage(representative.url, signal);
-            translated = {
-              ...await ai.translateArticle(representative.title, body, signal, coverImages),
-              translatedSource: { name: representative.name, url: representative.url },
-            };
-          } catch (error) {
-            if (isProviderUnavailable(error)) throw error;
-            signal.throwIfAborted();
-            if (task.candidates.length) pending.push(task);
-            else {
-              const next = reserves.shift();
-              if (!next) throw error;
-              // A failed full-text fetch or rejected translation leaves this slot open.
-              // Try another already ranked event without repeating classification.
-              pending.push(taskFor(next));
-              result.singleSourceStories = (result.singleSourceStories ?? 0) +
-                Number(next.sourceCount === 1) - Number(sourceCount === 1);
-              console.warn('Replaced unavailable story', {
-                source: representative.name, code: error instanceof AppError ? error.code : 'SOURCE_UNAVAILABLE',
-              });
-            }
-            continue;
-          }
+    // Measure full articles before spending translation requests. Keep the fetched body for translation.
+    async function prepare(story: CategorizedStory, candidates: ScrapedArticle[]) {
+      const existing = story.stored;
+      for (const [index, representative] of candidates.entries()) {
+        const remaining = candidates.slice(index + 1);
+        if (existing?.translationVersion === articleContentVersion && existing.body?.length && approvedNewsSource(existing.translatedSource?.url ?? '')) {
+          return { story, representative, remaining, sourceWords: 0, cached: {
+            translation: existing.translation ?? [], body: existing.body, translationVersion: articleContentVersion,
+            translatedSource: existing.translatedSource, coverImages: existing.coverImages,
+          } };
         }
+        try {
+          const page = await readArticlePage(representative.url, signal);
+          return { story, representative, remaining, sourceWords: wordCount(page.body), page };
+        } catch {
+          signal.throwIfAborted();
+          if (mode === 'latest') result.unavailableSources.push(representative.name);
+        }
+      }
+    }
+    const ready: NonNullable<Awaited<ReturnType<typeof prepare>>>[] = [];
+    for (const batch of batches(ranked, 3)) {
+      const pages = await Promise.all(batch.map(story =>
+        prepare(story, [...story.fresh].sort((a, b) => b.snippet.length - a.snippet.length))));
+      for (const page of pages) if (page) ready.push(page);
+    }
+    let scienceSaved = 0;
+    while (ready.length && scienceSaved < scienceLimit) {
+      const fresh = ready.filter(task => !task.story.stored);
+      const next = byLength(fresh, counts.long).find(task => task.sourceWords >= longArticleWords || shortSlots(counts))
+        ?? ready.find(task => task.story.stored);
+      if (!next) break;
+      ready.splice(ready.indexOf(next), 1);
+      const { representative, story, page, cached, sourceWords } = next;
+      const { category, stored, originalSources, sourceCount, publishedDate } = story;
+      result.selectedStories++;
+      await report({ stage: 'translating', total: result.selectedStories });
+      try {
+        const translated = cached ?? {
+          ...await ai.translateArticle(representative.title, page.body, signal, page.coverImages),
+          translatedSource: { name: representative.name, url: representative.url },
+        };
         signal.throwIfAborted();
 
         const update = {
@@ -396,15 +431,27 @@ export function createNewsPipeline(env: AppEnv) {
           result.articleIds.push(stored._id.toString());
           result.updatedArticles++;
         } else {
-          const created = await publish('science', update);
-          if (!created) { result.unchangedArticles++; continue; }
+          const created = await publish('science', { ...update, sourceWords });
+          if (!created) {
+            result.unchangedArticles++;
+            await report({ processed: result.selectedStories });
+            continue;
+          }
+          counts.science++;
+          if (sourceWords >= longArticleWords) counts.long++;
+          if (sourceCount === 1 && mode === 'trending') result.singleSourceStories = (result.singleSourceStories ?? 0) + 1;
           result.articleIds.push(created._id.toString());
           result.insertedArticles++;
         }
+        scienceSaved++;
         result.savedArticles++;
       } catch (error) {
         if (isProviderUnavailable(error)) throw error;
         signal.throwIfAborted();
+        if (next.remaining.length) {
+          const alternate = await prepare(story, next.remaining);
+          if (alternate) ready.push(alternate);
+        }
         console.error('Could not publish a selected story', {
           source: representative.name, errorType: error instanceof AppError ? error.code : error instanceof Error ? error.name : 'Unknown',
         });
@@ -412,7 +459,7 @@ export function createNewsPipeline(env: AppEnv) {
         if (mode === 'latest') result.unavailableSources.push(representative.name);
       }
       await report({
-        processed: result.articleIds.length + result.failedStories,
+        processed: result.articleIds.length + result.failedStories + result.unchangedArticles,
         saved: result.articleIds.length,
         articleIds: [...result.articleIds],
       });

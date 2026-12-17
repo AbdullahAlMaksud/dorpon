@@ -31,6 +31,8 @@ export function createApp(env: AppEnv, pipeline: NewsPipeline) {
 
   app.get('/health', (context) => {
     context.header('Cache-Control', 'no-store');
+    const revision = process.env.RENDER_GIT_COMMIT;
+    if (revision && /^[a-f0-9]{40}$/i.test(revision)) context.header('X-Revision', revision.slice(0, 12));
     if (!databaseIsConnected()) throw new AppError(503, 'DATABASE_UNAVAILABLE', 'Database unavailable');
     return context.json({ status: 'ok' });
   });

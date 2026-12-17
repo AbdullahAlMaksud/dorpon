@@ -1,20 +1,13 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { Loader2, X } from 'lucide-react';
-import { pipelineJobSchema, pipelineRefreshSchema, type PipelineJob, type PipelineRefresh } from '@dorpon/shared';
-import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Button } from '@/components/ui/button';
-import { Progress } from '@/components/ui/progress';
-import { banglaNumber } from '@/lib/news-format';
+import { pipelineJobSchema, pipelineRefreshSchema, type PipelineRefresh } from '@dorpon/shared';
 
 const activeStages = new Set(['scraping', 'filtering', 'grouping', 'translating']);
 
 export function VisitNewsRefresh() {
   const router = useRouter();
-  const [job, setJob] = useState<PipelineJob | null>(null);
-  const [dismissed, setDismissed] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -48,7 +41,6 @@ export function VisitNewsRefresh() {
         current = latest.job ? pipelineJobSchema.parse(latest.job) : null;
       }
       if (!current || waitingForJob()) return;
-      setJob(current);
       let saved = current.saved;
       let failures = 0;
       const pollLimit = Math.ceil(Math.max(0, Date.parse(current.deadlineAt) - Date.now()) / 2500) + 24;
@@ -58,32 +50,15 @@ export function VisitNewsRefresh() {
           current = pipelineJobSchema.parse(await read('/api/pipeline?id=' + current.id));
           failures = 0;
         } catch (cause) { signal.throwIfAborted(); if (++failures >= 3) throw cause; continue; }
-        setJob(current);
         if (current.saved !== saved) { saved = current.saved; router.refresh(); }
       }
-      if (activeStages.has(current.stage)) throw new Error('News refresh status timed out');
-      router.refresh();
+      if (!activeStages.has(current.stage)) router.refresh();
     }
     void refresh().catch(() => {
-      if (!signal.aborted) setJob(null);
+      // Background refresh is best-effort. Only the collection dialog shows feedback.
     });
     return () => controller.abort();
   }, [router]);
 
-  if (dismissed || !job) return null;
-  const running = activeStages.has(job.stage);
-  const published = job.result?.insertedArticles ?? 0;
-  if (!running && (job.stage !== 'completed' || published === 0)) return null;
-  const progress = job?.stage === 'translating' ? 50 + (job.total ? job.processed / job.total * 50 : 0)
-    : job?.stage === 'grouping' ? 35 : job?.stage === 'filtering' ? 20 : 5;
-  return <div className="site-container pt-4">
-    <Alert role="status" aria-live="polite" className="pr-12">
-      <Button variant="ghost" size="icon" aria-label="আপডেট বার্তা বন্ধ করুন" onClick={() => setDismissed(true)} className="absolute right-2 top-2"><X aria-hidden="true" /></Button>
-      <AlertDescription className="text-base leading-relaxed">
-        {running ? <span className="flex items-center gap-2"><Loader2 className="size-4 shrink-0 animate-spin" aria-hidden="true" />নতুন খবর সংগ্রহ ও অনুবাদ চলছে… {job.total > 0 && banglaNumber.format(job.processed) + '/' + banglaNumber.format(job.total) + 'টির কাজ শেষ। প্রকাশিত ' + banglaNumber.format(job.saved) + 'টি।'}</span>
-          : 'নতুন প্রকাশিত খবর ' + banglaNumber.format(published) + 'টি।'}
-        {running && <Progress value={progress} aria-label="স্বয়ংক্রিয় খবর তৈরির অগ্রগতি" className="mt-3 h-1" />}
-      </AlertDescription>
-    </Alert>
-  </div>;
+  return null;
 }

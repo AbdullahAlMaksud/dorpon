@@ -66,7 +66,7 @@ function harness() {
         // The test double implements the Mongo operations this runner uses; no database or AI is contacted.
         jobs: store as unknown as typeof PipelineJobModel, lease, now: () => clock,
         budgetAvailable: async () => available,
-        counts: async () => full ? { science: 4, facts: 2 } : { science: 1, facts: 0 },
+        counts: async () => full ? { science: 4, facts: 4, long: 2 } : { science: 4, facts: 2, long: 1 },
       });
   }
   function seed(age: number, stage: PipelineJob['stage'] = 'completed', cooldown = 0) {
@@ -90,7 +90,7 @@ test('a full edition today suppresses automatic AI work even after a later failu
   await runner.stop();
 });
 
-test('a partial edition allows a later refresh even on the same local day', async () => {
+test('the former four plus two limit still allows a refresh on the same local day', async () => {
   const h = harness(); h.seed(3600000);
   const runner = h.runner();
   assert.equal((await runner.ensureFresh()).reason, 'started');

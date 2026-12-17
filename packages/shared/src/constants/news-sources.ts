@@ -2,6 +2,11 @@ import type { Category } from './categories.js';
 
 type Feed = { name: string; domain: string; url: string; category: Category };
 
+export const dailyLimits = { science: 4, facts: 4 } as const;
+export const dailyTotal = dailyLimits.science + dailyLimits.facts;
+export const longArticleWords = 1200;
+export const dailyLongTarget = 2;
+
 export const newsSources: readonly Feed[] = [
   { category: 'science', name: 'ScienceAlert', domain: 'sciencealert.com', url: 'https://www.sciencealert.com/feed' },
   { category: 'science', name: 'Live Science', domain: 'livescience.com', url: 'https://www.livescience.com/feeds.xml' },

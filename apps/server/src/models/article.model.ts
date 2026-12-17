@@ -25,6 +25,7 @@ const schema = new Schema({
   publishedDate: { type: Date, required: true },
   editionDay: String,
   editionSlot: Number,
+  sourceWords: Number,
   featureKey: String,
   evidenceTitle: { type: String, required: true },
   evidenceSnippet: { type: String, default: '' },

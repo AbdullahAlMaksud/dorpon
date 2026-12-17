@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { isReaderOrigin } from '@/lib/site-config';
 import { apiUrl } from '@/lib/api-client';
 import { fetchArticle } from '@/lib/api-client';
-import { pipelineJobSchema, pipelineRequestSchema, articlePreviewSchema } from '@dorpon/shared';
+import { dailyTotal, pipelineJobSchema, pipelineRequestSchema, articlePreviewSchema } from '@dorpon/shared';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
@@ -46,7 +46,7 @@ async function proxy(request: Request) {
     if (request.method === 'GET' && !id) {
       const body = data as { job: unknown };
       const job = body.job ? readerJob.parse(body.job) : null;
-      const articles = job ? (await Promise.all(job.articleIds.slice(0, 6).map((articleId) =>
+      const articles = job ? (await Promise.all(job.articleIds.slice(0, dailyTotal).map((articleId) =>
         fetchArticle(articleId).then((article) => article ? articlePreviewSchema.parse(article) : null).catch(() => null),
       ))).filter(Boolean) : [];
       return NextResponse.json({ job, articles }, { headers: { 'Cache-Control': 'no-store' } });

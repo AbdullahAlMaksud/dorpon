@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { pipelineJobSchema, articlePreviewSchema } from '@dorpon/shared';
+import { dailyTotal, pipelineJobSchema, articlePreviewSchema } from '@dorpon/shared';
 import type { PipelineJob, ArticlePreview, PipelineMode } from '@dorpon/shared';
 import { banglaNumber } from '@/lib/news-format';
 import { Check, Loader2 } from 'lucide-react';
@@ -34,7 +34,7 @@ export function PipelinePanel({ onArticleOpen }: { onArticleOpen?: () => void })
   const displayedSteps = job?.mode === 'latest' ? steps.filter(({ key }) => key !== 'grouping') : steps;
   const activeStep = displayedSteps.findIndex(({ key }) => key === job?.stage);
   const fallbackAvailable = job?.mode === 'trending' && !job.fallbackUsed &&
-    job.stage === 'completed' && job.saved < 6;
+    job.stage === 'completed' && job.saved < dailyTotal;
 
   useEffect(() => {
     let cancelled = false;
@@ -101,7 +101,7 @@ export function PipelinePanel({ onArticleOpen }: { onArticleOpen?: () => void })
           <div>
             <h2 className="text-xl font-semibold">নতুন খবর আনুন</h2>
             <p className="mt-2 max-w-2xl text-base leading-relaxed text-muted-foreground">
-              ঢাকা সময় অনুযায়ী প্রতিদিন সর্বোচ্চ ৪টি বিজ্ঞান প্রতিবেদন ও ২টি জানা-অজানা প্রকাশিত হয়। বিজ্ঞানে একাধিক উৎসে পাওয়া খবর, নতুন আবিষ্কার ও জনপ্রিয় প্রতিবেদন অগ্রাধিকার পায়।
+              ঢাকা সময় অনুযায়ী প্রতিদিন ৪টি বিজ্ঞান প্রতিবেদন ও ৪টি জানা-অজানা ফিচার প্রকাশের চেষ্টা করা হয়। এর মধ্যে অন্তত ২টি দীর্ঘ লেখা বাছাই করা হয়। বাকিগুলোর ক্ষেত্রে ছোট ও গুরুত্বপূর্ণ লেখা অগ্রাধিকার পায়।
             </p>
           </div>
           <Button type="button" onClick={() => void start()}

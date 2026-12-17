@@ -52,12 +52,12 @@ function getResponse(url: URL, address: string, signal: AbortSignal) {
   });
 }
 
-export async function fetchPublicPage(value: string, signal: AbortSignal) {
+export async function fetchPublicPage(value: string, signal: AbortSignal, allowed = isApprovedFetchUrl) {
   let url = new URL(normalizeFeedUrl(value));
   const timeout = AbortSignal.any([signal, AbortSignal.timeout(12000)]);
 
   for (let index = 0; index <= MAX_REDIRECTS; index++) {
-    if (!isApprovedFetchUrl(url.href)) throw new Error('This publisher is outside the approved news sources');
+    if (!allowed(url.href)) throw new Error('This publisher is outside the approved news sources');
     timeout.throwIfAborted();
     const address = await resolvePublicAddress(url.hostname);
     const response = await getResponse(url, address, timeout);

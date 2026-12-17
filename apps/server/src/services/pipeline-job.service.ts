@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { pipelineJobSchema } from '@dorpon/shared';
+import { dailyTotal, pipelineJobSchema } from '@dorpon/shared';
 import type { PipelineJob, PipelineProgress, PipelineResult, PipelineMode, PipelineRequest, PipelineRefresh } from '@dorpon/shared';
 import type { AppEnv } from '../config/env.js';
 import { PipelineJobModel } from '../models/pipeline-job.model.js';
@@ -59,7 +59,7 @@ export function createPipelineRunner(
       const fallback = latest !== null && request.mode === 'latest' && latest._id === request.parentJobId &&
         !latest.fallbackUsed &&
         (latest.mode ?? 'trending') === 'trending' && latest.stage === 'completed' &&
-        Number(latest.result?.savedArticles ?? latest.saved) < 6;
+        Number(latest.result?.savedArticles ?? latest.saved) < dailyTotal;
       if (!fallback && latest && latest.nextRunAt.getTime() > now()) {
         // A revised local cap can resume an edition. Keep the original counter
         // and never shorten provider backoff or a normal job cooldown.

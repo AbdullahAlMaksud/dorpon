@@ -2,6 +2,7 @@ import { activeCategories, articlePreviewSchema, articleSchema, newsListSchema, 
 import type { NewsQuery, OriginalSource, CoverImage, ArticleBlock } from '@dorpon/shared';
 import { ArticleModel } from '../models/article.model.js';
 import { AppError } from '../middleware/error.middleware.js';
+import { isPublisherArticle, publisherPattern } from './publisher-features.js';
 
 type NewsRow = {
   _id: { toString(): string };
@@ -23,7 +24,9 @@ const approvedArticlePattern = '^https?://(?:[a-z0-9-]+\\.)*(' +
   newsSources.map(({ domain }) => domain.replaceAll('.', '\\.')).join('|') + ')/';
 
 const featurePattern = '^https://(about[.]usps[.]com|postalmuseum[.]si[.]edu|www[.]usgs[.]gov|doc[.]esri[.]com|www[.]metmuseum[.]org|www[.]wikidata[.]org)/';
-const sourcePattern = { $cond: [{ $eq: ['$category', 'facts'] }, featurePattern, approvedArticlePattern] };
+const sourcePattern = { $cond: [{ $eq: ['$category', 'facts'] },
+  { $cond: [{ $eq: [{ $type: '$translatedSource.url' }, 'string'] }, '^https://([^/]+)/', featurePattern] },
+  approvedArticlePattern] };
 
 function toPreview(article: NewsRow) {
   const paragraph = article.translation?.find((text) => /[\u0980-\u09ff]/u.test(text)) ??
@@ -54,7 +57,11 @@ async function rankedRows({ category, topic, limit, page, offset, q, sort }: New
     'translation.0': { $exists: true },
     $or: [
       { category: 'science', 'translatedSource.url': { $regex: approvedArticlePattern, $options: 'i' } },
-      { category: 'facts', selectionMode: 'feature', featureKey: { $type: 'string' } },
+      { category: 'facts', selectionMode: 'feature', featureKey: { $type: 'string' }, 'translatedSource.url': { $exists: false } },
+      { category: 'facts', selectionMode: 'feature', featureKey: { $type: 'string' },
+        'translatedSource.url': { $regex: publisherPattern, $options: 'i' },
+        originalSources: { $size: 1 },
+        $expr: { $eq: ['$translatedSource.url', { $arrayElemAt: ['$originalSources.url', 0] }] } },
     ],
     ...(q ? { $expr: { $gte: [{ $indexOfCP: ['$title', { $literal: q }] }, 0] } } : {}),
   };
@@ -71,7 +78,8 @@ async function rankedRows({ category, topic, limit, page, offset, q, sort }: New
         in: { $toLower: { $arrayElemAt: ['$$publisher.captures', 0] } },
       } },
     } }, []] } } } },
-    { $match: { $or: [{ sourceCount: { $gte: 2 } }, { selectionMode: { $in: ['latest', 'discovery', 'popular'] }, sourceCount: { $gte: 1 } }] } },
+    { $match: { $or: [{ sourceCount: { $gte: 2 } }, { selectionMode: { $in: ['latest', 'discovery', 'popular'] }, sourceCount: { $gte: 1 } },
+      { category: 'facts', 'translatedSource.url': { $exists: true }, sourceCount: 1 }] } },
     { $addFields: { current: { $gte: ['$publishedDate', cutoff] } } },
     { $sort: sort === 'latest' ? { publishedDate: -1, _id: -1 } : { current: -1, sourceCount: -1, publishedDate: -1, _id: -1 } },
     { $skip: offset ?? (page - 1) * limit },
@@ -102,6 +110,13 @@ export async function getTrendingNews(category: NewsQuery['category'], limit: nu
 export async function findArticle(id: string) {
   const article = await ArticleModel.findById(id).lean();
   if (article?.category === 'facts' && article.selectionMode === 'feature' && article.featureKey) {
+    if (article.translatedSource) {
+      const source = article.translatedSource;
+      if (!isPublisherArticle(source.url) || article.originalSources.length !== 1 || source.url !== article.originalSources[0]?.url || !article.translation.length) {
+        throw new AppError(404, 'ARTICLE_NOT_FOUND', 'Article not found');
+      }
+      return toArticle({ ...article, originalSources: [source], sourceCount: 1 });
+    }
     const originalSources = article.originalSources.filter(({ url }) => new RegExp(featurePattern, 'i').test(url));
     const sourceCount = new Set(originalSources.map(({ url }) => new URL(url).hostname)).size;
     if (sourceCount >= 2 && article.translation.length) return toArticle({ ...article, originalSources, sourceCount });

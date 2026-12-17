@@ -1,6 +1,6 @@
 import { articleBodySchema, articleContentVersion, newsHeadlineSchema } from '@dorpon/shared';
 import { assertTranslationNumbers } from './translation-numbers.js';
-import type { OriginalSource } from '@dorpon/shared';
+import type { ArticleBlock, CoverImage, OriginalSource } from '@dorpon/shared';
 import { z } from 'zod';
 import { ArticleModel } from '../models/article.model.js';
 import { edition } from './publication.service.js';
@@ -9,7 +9,9 @@ export type Feature = {
   key: string;
   title: string;
   paragraphs: string[];
-  sources: [OriginalSource, OriginalSource];
+  sources: [OriginalSource, OriginalSource] | [OriginalSource];
+  body?: ArticleBlock[];
+  coverImages?: CoverImage[];
   image?: string;
   credit?: string;
   reviewed?: { title: string; paragraphs: string[] };
