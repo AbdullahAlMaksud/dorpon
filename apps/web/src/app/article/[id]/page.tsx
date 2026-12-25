@@ -7,7 +7,6 @@ import { fetchArticle } from '@/lib/api-client';
 import { banglaNumber, formatNewsDate, newsHref } from '@/lib/news-format';
 import { Button } from '@/components/ui/button';
 import { SaveButton } from '@/components/saved-stories';
-import { Separator } from '@/components/ui/separator';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { CoverGallery } from '@/components/cover-gallery';
 import { ArticleBody } from '@/components/article-body';
@@ -94,7 +93,7 @@ export default async function ArticlePage({ params }: Props) {
             <CoverGallery priority images={article.coverImages} title={article.title} sourceName={article.translatedSource?.name} />
           </div>
         )}
-        <Alert role="note" aria-label="অনুবাদ সম্পর্কে" className="mt-8 border-l-2 border-l-input bg-muted">
+        <Alert role="note" aria-label="অনুবাদ সম্পর্কে" className="mt-8 border-0 rounded-xl bg-muted">
           <AlertDescription className="text-base leading-relaxed text-muted-foreground">
             {article.category === 'facts' && !article.translatedSource ? 'তথ্যসূত্র মিলিয়ে দর্পণের জন্য লেখা এই ফিচারটি কৃত্রিম বুদ্ধিমত্তার সহায়তায় বাংলায় অনুবাদ করা হয়েছে।' : article.translation.length > 0
               ? 'এই প্রতিবেদনটি কৃত্রিম বুদ্ধিমত্তার সহায়তায় বাংলায় অনুবাদ করা হয়েছে। অনুবাদে ভুল বা অর্থগত অসংগতি থাকতে পারে।'
@@ -108,7 +107,6 @@ export default async function ArticlePage({ params }: Props) {
           </AlertDescription>
         </Alert>
         <ArticleBody body={article.body} fallback={article.translation.length > 0 ? article.translation : article.summary} />
-        <Separator />
         <section aria-labelledby="sources" className="pt-7">
           <h2 id="sources" className="mb-4 text-xl font-semibold">{article.category === 'facts' ? 'তথ্যসূত্র' : 'মূল সংবাদসূত্র'}</h2>
           <ul className="flex flex-wrap gap-2">

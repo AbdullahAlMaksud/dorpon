@@ -1,6 +1,7 @@
 'use client';
 
 import { Settings2 } from 'lucide-react';
+import { ToolbarItem } from '@/components/ui/toolbar';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
@@ -28,13 +29,17 @@ export function ReaderSettingsDialog() {
   const { settings, update, reset } = useReaderSettings();
   return (
     <Dialog>
-      <DialogTrigger asChild><Button variant="ghost" aria-label="পড়ার সেটিংস" className="h-10 w-9 px-0 md:w-auto md:px-3"><Settings2 className="!size-5" aria-hidden="true" /><span className="hidden text-base md:inline">পড়ার সেটিংস</span></Button></DialogTrigger>
-      <DialogContent className="max-h-[85dvh] w-[calc(100%-2rem)] gap-3 overflow-y-auto p-4 sm:max-w-xl sm:gap-4 sm:p-6" data-lenis-prevent>
-        <DialogHeader className="pr-7 text-left">
+      <ToolbarItem label="পড়ার সেটিংস">
+        <DialogTrigger asChild>
+          <Button variant="secondary" size="icon"><Settings2 aria-hidden /></Button>
+        </DialogTrigger>
+      </ToolbarItem>
+      <DialogContent className="max-h-[85dvh] w-[calc(100%-2rem)] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden p-0 sm:max-w-xl" data-lenis-prevent>
+        <DialogHeader className="p-4 pr-12 text-left sm:p-6 sm:pr-12">
           <DialogTitle className="text-2xl">পড়ার সেটিংস</DialogTitle>
           <DialogDescription className="text-base">নিজের মতো সাজিয়ে পড়ুন। এই ব্রাউজারেই আপনার পছন্দ সেভ থাকবে।</DialogDescription>
         </DialogHeader>
-        <div className="grid gap-4 py-2 sm:gap-6">
+        <div className="dialog-scroll grid min-h-0 gap-4 overflow-y-auto overscroll-contain px-4 pb-5 pt-1 sm:gap-6 sm:px-6 sm:pb-7">
           <div className="space-y-2">
             <Label htmlFor="reader-font" className="text-base">পড়ার ফন্ট</Label>
             <Select value={settings.font} onValueChange={(font) => update({ font: font as ReaderSettings['font'] })}>
@@ -64,7 +69,7 @@ export function ReaderSettingsDialog() {
           </div>
           <SpacingSlider id="reader-lines" label="লাইনের ফাঁক" value={settings.lineHeight} min={1.5} max={2.4} step={0.1} onChange={(lineHeight) => update({ lineHeight })} />
           <SpacingSlider id="reader-paragraphs" label="অনুচ্ছেদের ফাঁক" value={settings.paragraphSpacing} min={8} max={48} step={4} pixels onChange={(paragraphSpacing) => update({ paragraphSpacing })} />
-          <div className="flex min-h-11 items-center gap-3 border p-3">
+          <div className="flex min-h-11 items-center gap-3 rounded-xl bg-muted p-3">
             <Checkbox id="reader-indent" checked={settings.indent} onCheckedChange={(checked) => update({ indent: checked === true })} />
             <Label htmlFor="reader-indent" className="cursor-pointer text-base leading-relaxed">পরের অনুচ্ছেদগুলোর প্রথম লাইন একটু ভেতরে</Label>
           </div>
@@ -72,14 +77,14 @@ export function ReaderSettingsDialog() {
             <legend className="mb-3 text-base font-semibold">থিম</legend>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               {readerThemes.map(({ value, label, swatch }) => (
-                <Button key={value} type="button" variant="outline" aria-pressed={settings.theme === value} onClick={() => update({ theme: value })} className="min-h-11 px-2 text-base aria-pressed:border-ring aria-pressed:bg-accent">
-                  <span aria-hidden="true" className="size-3.5 shrink-0 border border-current" style={{ background: swatch }} />{label}
+                <Button key={value} type="button" variant="outline" aria-pressed={settings.theme === value} onClick={() => update({ theme: value })} className="min-h-11 px-2 text-base aria-pressed:bg-primary aria-pressed:text-primary-foreground">
+                  <span aria-hidden="true" className="size-3.5 shrink-0 rounded-full shadow-sm" style={{ background: swatch }} />{label}
                 </Button>
               ))}
             </div>
-            <p className="mt-3 text-sm text-muted-foreground">থিম বদলাতে কীবোর্ডে <kbd className="border px-1.5 py-0.5 text-foreground">D</kbd> চাপুন।</p>
+            <p className="mt-3 text-sm text-muted-foreground">থিম বদলাতে কীবোর্ডে <kbd className="rounded bg-muted px-1.5 py-0.5 text-foreground">D</kbd> চাপুন।</p>
           </fieldset>
-          <div className="reader-preview border bg-muted p-4" style={{ fontSize: settings.fontSize, lineHeight: settings.lineHeight, textAlign: settings.align }}>
+          <div className="reader-preview rounded-xl bg-muted p-4" style={{ fontSize: settings.fontSize, lineHeight: settings.lineHeight, textAlign: settings.align }}>
             <p>বিজ্ঞান আমাদের প্রশ্ন করতে শেখায়। ছোট একটি প্রশ্ন থেকেই শুরু হতে পারে নতুন আবিষ্কার।</p>
             <p style={{ marginTop: settings.paragraphSpacing, textIndent: 'var(--reader-indent)' }}>জানার এই যাত্রায় প্রতিটি প্রশ্নই গুরুত্বপূর্ণ। Science begins with curiosity.</p>
           </div>

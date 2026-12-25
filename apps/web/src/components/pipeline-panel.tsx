@@ -105,7 +105,7 @@ export function PipelinePanel({ onArticleOpen }: { onArticleOpen?: () => void })
             </p>
           </div>
           <Button type="button" onClick={() => void start()}
-            disabled={busy || running || remaining > 0} className="h-11 shrink-0 border border-foreground px-5 text-base">
+            disabled={busy || running || remaining > 0} className="h-11 shrink-0 px-5 text-base">
             {(busy || running) && <Loader2 className="animate-spin" aria-hidden="true" />}
             {busy ? 'শুরু হচ্ছে…' : running ? 'খবর তৈরি হচ্ছে…' : 'সংগ্রহ ও অনুবাদ শুরু করুন'}
           </Button>

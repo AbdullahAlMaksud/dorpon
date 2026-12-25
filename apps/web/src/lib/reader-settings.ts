@@ -25,13 +25,12 @@ export const defaultReaderSettings: ReaderSettings = {
 };
 
 const pageWidths = {
-  compact: { reader: '44rem', site: '64rem' },
-  comfortable: { reader: '54rem', site: '80rem' },
-  wide: { reader: '68rem', site: '96rem' },
+  compact: '64rem',
+  comfortable: '80rem',
+  wide: '96rem',
 };
 
 export function readerStyle(settings: ReaderSettings): Record<`--${string}`, string> {
-  const widths = pageWidths[settings.width];
   return {
     '--reader-font-family': settings.font === 'bornomala'
       ? 'var(--font-bornomala), var(--font-noto), serif' : 'var(--font-noto), serif',
@@ -40,8 +39,7 @@ export function readerStyle(settings: ReaderSettings): Record<`--${string}`, str
     '--reader-paragraph-gap': `${settings.paragraphSpacing}px`,
     '--reader-align': settings.align,
     '--reader-indent': settings.indent ? '1.5em' : '0',
-    '--reader-width': widths.reader,
-    '--site-width': widths.site,
+    '--site-width': pageWidths[settings.width],
   };
 }
 

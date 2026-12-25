@@ -21,7 +21,7 @@ export function CoverGallery({ images, title, compact = false, sourceName, hideC
   const available = images.filter((image) => !failed.includes(image.src));
   const image = available[selected] ?? available[0];
   if (!image) return images.length > 0
-    ? <p className={cn('flex h-full items-center justify-center border bg-muted text-center text-muted-foreground', compact ? 'p-2 text-xs' : 'min-h-44 p-4 text-sm')}>ছবিটি লোড করা যায়নি।</p>
+    ? <p className={cn('flex h-full items-center justify-center bg-muted text-center text-muted-foreground', compact ? 'p-2 text-xs' : 'min-h-44 p-4 text-sm')}>ছবিটি লোড করা যায়নি।</p>
     : null;
 
   function hideImage() {
@@ -31,7 +31,7 @@ export function CoverGallery({ images, title, compact = false, sourceName, hideC
 
   return (
     <figure className={compact ? 'h-full' : undefined}>
-      <div className={cn('overflow-hidden bg-muted', compact ? 'h-full' : 'aspect-[16/10] border')}>
+      <div className={cn('overflow-hidden bg-muted', compact ? 'h-full' : 'aspect-[16/10] shadow-[var(--paper-shadow)]')}>
         <img
           src={image.src} alt={compact ? '' : image.alt || title}
           width={1200} height={750} loading={priority ? "eager" : "lazy"} fetchPriority={priority ? "high" : "auto"} decoding="async"

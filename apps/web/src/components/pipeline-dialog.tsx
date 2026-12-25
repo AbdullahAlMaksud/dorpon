@@ -1,15 +1,19 @@
 'use client';
 
 import { useState } from 'react';
+import { RefreshCw } from 'lucide-react';
+import { ToolbarItem } from '@/components/ui/toolbar';
 import { PipelinePanel } from '@/components/pipeline-panel';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 
 export function PipelineDialog({ canCollect }: { canCollect: boolean }) {
   if (!canCollect) return (
-    <Button asChild className="ml-1 h-10 px-2 text-sm font-medium sm:px-4 sm:text-base">
-      <a href="/?sort=latest" title="সর্বশেষ প্রকাশিত খবর দেখুন">নতুন খবর</a>
-    </Button>
+    <ToolbarItem label="সর্বশেষ প্রকাশিত খবর দেখুন">
+      <Button asChild size="icon">
+        <a href="/?sort=latest"><RefreshCw aria-hidden /></a>
+      </Button>
+    </ToolbarItem>
   );
   return <CollectionDialog />;
 }
@@ -18,11 +22,13 @@ function CollectionDialog() {
   const [open, setOpen] = useState(false);
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button className="ml-1 h-10 px-2 text-sm font-medium sm:px-4 sm:text-base">নতুন খবর</Button>
-      </DialogTrigger>
+      <ToolbarItem label="নতুন খবর আনুন">
+        <DialogTrigger asChild>
+          <Button size="icon"><RefreshCw aria-hidden /></Button>
+        </DialogTrigger>
+      </ToolbarItem>
       <DialogContent className="max-h-[85dvh] w-[calc(100%-2rem)] max-w-3xl gap-0 overflow-y-auto p-0" data-lenis-prevent>
-        <DialogHeader className="border-b p-5 pr-12 text-left sm:px-6">
+        <DialogHeader className="p-5 pr-12 text-left sm:px-6">
           <DialogTitle className="text-xl">নতুন খবর আনতে চান?</DialogTitle>
           <DialogDescription className="text-base">অনুমোদিত সংবাদমাধ্যম থেকে প্রতিবেদন সংগ্রহ ও বাংলায় অনুবাদ করুন।</DialogDescription>
         </DialogHeader>

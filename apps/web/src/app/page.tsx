@@ -38,6 +38,7 @@ export async function generateMetadata({ searchParams }: Props): Promise<Metadat
 export default async function Home({ searchParams }: Props) {
   const { category, topic, page, sort, q, section, name, url } = edition(await searchParams);
   const { articles, hasMore, offset } = await fetchNews(category, page, sort, q, topic);
+  const home = !section && page === 1;
 
   return (
     <main id="main" className="site-container">
@@ -74,12 +75,12 @@ export default async function Home({ searchParams }: Props) {
             <Link className="mt-4 inline-block underline" href="/">প্রথম পাতায় ফিরুন</Link>
           </div>
         ) : (
-          <NewsFeed articles={articles} section={section || (page > 1 ? name : undefined)} />
+          <NewsFeed key={home ? 'home' : url} articles={articles} section={home ? undefined : name} infinite={home && hasMore} />
         )}
-        {(page > 1 || hasMore) && (
+        {!home && (page > 1 || hasMore) && (
           <nav aria-label="খবরের পাতা" className="mt-8 flex items-center justify-center gap-4">
             {page > 1 && <Button asChild variant="outline"><Link href={newsHref(category, page - 1, sort, q, topic)}>আগের পাতা</Link></Button>}
-            <span aria-current="page" className="border border-foreground px-4 py-2 text-sm">পাতা {banglaNumber.format(page)}</span>
+            <span aria-current="page" className="bg-muted px-4 py-2 text-sm">পাতা {banglaNumber.format(page)}</span>
             {hasMore && page < 1000 && <Button asChild variant="outline"><Link href={newsHref(category, page + 1, sort, q, topic)}>পরের পাতা</Link></Button>}
           </nav>
         )}

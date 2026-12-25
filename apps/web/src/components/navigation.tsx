@@ -3,12 +3,15 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
-import { House, Moon, Search, Sun, X } from 'lucide-react';
+import { House, Moon, Sun } from 'lucide-react';
 import { activeCategories, categories } from '@dorpon/shared';
 import { useReaderSettings } from '@/components/reader-settings-provider';
 import { SourcesDropdown } from '@/components/sources-dropdown';
+import { NewsSearch } from '@/components/news-search';
 import { SavedStories } from '@/components/saved-stories';
 import { formatNewsDate, newsHref } from '@/lib/news-format';
+import { Button } from '@/components/ui/button';
+import { ToolbarItem } from '@/components/ui/toolbar';
 
 const shortDate = new Intl.DateTimeFormat('bn-BD', { day: 'numeric', month: 'long', timeZone: 'Asia/Dhaka' });
 const weekday = new Intl.DateTimeFormat('bn-BD', { weekday: 'long', timeZone: 'Asia/Dhaka' });
@@ -37,21 +40,20 @@ export function EditionDate() {
 export function ThemeToggle() {
   const { settings, update } = useReaderSettings();
   const dark = settings.theme === 'dark' || settings.theme === 'slate';
-  return <button type="button" className="theme-toggle" aria-label={dark ? 'হালকা থিম' : 'গাঢ় থিম'}
-    onClick={() => update({ theme: dark ? 'light' : 'dark' })}>
-    {dark ? <Sun size={19} /> : <Moon size={19} />}
-  </button>;
+  return <ToolbarItem label={dark ? 'হালকা থিম' : 'গাঢ় থিম'}>
+    <Button size="icon" variant="secondary" onClick={() => update({ theme: dark ? 'light' : 'dark' })}>
+      {dark ? <Sun aria-hidden /> : <Moon aria-hidden />}
+    </Button>
+  </ToolbarItem>;
 }
 
 export function Navigation() {
   const params = useSearchParams();
   const path = usePathname();
-  const [searching, setSearching] = useState(false);
   const current = path === '/' && !params.get('q')
     ? params.get('category') || params.get('sort') || 'home' : '';
-  useEffect(() => setSearching(false), [path, params]);
 
-  return <>
+  return (
     <nav className="paper-nav" aria-label="প্রধান নেভিগেশন">
       <Link href="/" aria-current={current === 'home' ? 'page' : undefined} aria-label="প্রথম পাতা">
         <House size={18} /><span className="hidden sm:inline">প্রথম পাতা</span>
@@ -61,19 +63,9 @@ export function Navigation() {
         aria-current={current === key ? 'page' : undefined}>{categories[key]}</Link>)}
       <SourcesDropdown />
       <div className="nav-tools">
-        <button aria-label="খবর খুঁজুন" aria-expanded={searching} onClick={() => setSearching(!searching)}>
-          {searching ? <X size={20} /> : <Search size={20} />}
-          <span className="hidden md:inline">খুঁজুন</span>
-        </button>
+        <NewsSearch initialQuery={params.get('q') ?? ''} />
         <SavedStories />
       </div>
     </nav>
-    {searching && <form action="/" role="search" className="paper-search"
-      onKeyDown={event => { if (event.key === 'Escape') setSearching(false); }}>
-      <Search size={19} />
-      <input autoFocus required name="q" type="search" maxLength={100} aria-label="শিরোনাম খুঁজুন"
-        placeholder="খবরের শিরোনাম খুঁজুন…" defaultValue={params.get('q') ?? ''} />
-      <button>খুঁজুন</button>
-    </form>}
-  </>;
+  );
 }
