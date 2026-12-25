@@ -217,3 +217,38 @@
   .nav-tools { gap: 8px; }
   .stories { grid-template-columns: 1fr; }
 }
+
+/* Reader styling */
+:root[data-theme="light"], :root:not([data-theme]) { --red: #d71428; }
+.masthead { padding-block: 8px; }
+.brand-wordmark { width: 116px; }
+.paper-nav { box-shadow: none; border-bottom: 1px solid hsl(var(--border)); height: 46px; }
+.paper-nav > a[aria-current] { box-shadow: inset 0 -3px var(--red); }
+.edition-date svg { width: 32px; }
+.edition-date strong { color: var(--red); }
+@media (min-width: 960px) {
+  .paper-nav { justify-content: center; position: relative; padding-inline: 0; font-size: 16px; }
+  .paper-nav .nav-tools { position: absolute; right: 0; }
+}
+body:has(.front-page) {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='800' height='430'%3E%3Cpath fill='none' stroke='%239099aa' opacity='.12' d='M0 100L57 65 129 106 215 72 263 0M57 65L67 188 129 106 219 241 215 72 360 49 263 0M0 338L47 266 67 188 143 292 47 266M143 292L219 241 350 304 360 49 478 22 623 206 800 100M350 304L623 206 736 380 800 338'/%3E%3Cg fill='%23dc1832' opacity='.14'%3E%3Ccircle cx='57' cy='65' r='3'/%3E%3Ccircle cx='219' cy='241' r='3'/%3E%3C/g%3E%3C/svg%3E");
+  background-position: center 120px;
+}
+.paper-header { background: hsl(var(--background)); }
+.front-page, .archive {
+  --paper-shadow: 0 3px 22px rgb(25 32 43 / 7%);
+}
+.section-line a, .story-meta .section-tag { color: var(--red); }
+.latest .section-line h2::before { border-radius: 0; width: 3px; height: 1em; }
+.front-page > :only-child { grid-column: 1 / -1; }
+.science-lead {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: hsl(var(--card));
+  box-shadow: var(--paper-shadow);
+}
+.science-lead .section-line { padding: 20px 24px; }
+.science-lead h2 { display: flex; align-items: center; gap: 10px; }
+.science-lead h2::before { content: ""; width: 3px; height: 1em; background: var(--red); }
+.science-lead .lead { flex: 1; box-shadow: none; }

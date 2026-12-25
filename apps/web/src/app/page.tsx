@@ -39,6 +39,15 @@ export default async function Home({ searchParams }: Props) {
   const { category, topic, page, sort, q, section, name, url } = edition(await searchParams);
   const { articles, hasMore, offset } = await fetchNews(category, page, sort, q, topic);
   const home = !section && page === 1;
+  const supplements = home ? await Promise.all((['science', 'facts'] as const).map(async key => {
+    const limit = key === 'science' ? 1 : 4;
+    if (articles.filter(article => article.category === key).length >= limit) return [];
+    try {
+      return (await fetchNews(key, 1)).articles.slice(0, limit);
+    } catch {
+      return [];
+    }
+  })) : [];
 
   return (
     <main id="main" className="site-container">
@@ -75,7 +84,7 @@ export default async function Home({ searchParams }: Props) {
             <Link className="mt-4 inline-block underline" href="/">প্রথম পাতায় ফিরুন</Link>
           </div>
         ) : (
-          <NewsFeed key={home ? 'home' : url} articles={articles} section={home ? undefined : name} infinite={home && hasMore} />
+          <NewsFeed key={home ? 'home' : url} articles={articles} supplements={supplements.flat()} section={home ? undefined : name} infinite={home && hasMore} />
         )}
         {!home && (page > 1 || hasMore) && (
           <nav aria-label="খবরের পাতা" className="mt-8 flex items-center justify-center gap-4">

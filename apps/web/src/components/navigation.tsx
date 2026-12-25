@@ -6,7 +6,6 @@ import { usePathname, useSearchParams } from 'next/navigation';
 import { House, Moon, Sun } from 'lucide-react';
 import { activeCategories, categories } from '@dorpon/shared';
 import { useReaderSettings } from '@/components/reader-settings-provider';
-import { SourcesDropdown } from '@/components/sources-dropdown';
 import { NewsSearch } from '@/components/news-search';
 import { SavedStories } from '@/components/saved-stories';
 import { formatNewsDate, newsHref } from '@/lib/news-format';
@@ -61,7 +60,6 @@ export function Navigation() {
       <Link href="/?sort=latest" aria-current={current === 'latest' ? 'page' : undefined}>সর্বশেষ</Link>
       {activeCategories.map(key => <Link key={key} href={newsHref(key)}
         aria-current={current === key ? 'page' : undefined}>{categories[key]}</Link>)}
-      <SourcesDropdown />
       <div className="nav-tools">
         <NewsSearch initialQuery={params.get('q') ?? ''} />
         <SavedStories />

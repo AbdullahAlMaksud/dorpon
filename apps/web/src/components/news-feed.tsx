@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button';
 type View = 'grid' | 'list';
 const storageKey = 'dorpon-news-view';
 
-export function NewsFeed({ articles, section, infinite }: { articles: ArticlePreview[]; section?: string; infinite: boolean }) {
+export function NewsFeed({ articles, supplements = [], section, infinite }: { articles: ArticlePreview[]; supplements?: ArticlePreview[]; section?: string; infinite: boolean }) {
   const [view, setView] = useState<View>('grid');
   const [extra, setExtra] = useState<ArticlePreview[]>([]);
   const [page, setPage] = useState(2);
@@ -47,27 +47,39 @@ export function NewsFeed({ articles, section, infinite }: { articles: ArticlePre
     setView(next);
     try { localStorage.setItem(storageKey, next); } catch { /* Keep the selection for this visit. */ }
   }
-  const lead = section ? undefined : articles[0];
-  const latest = lead ? articles.slice(1).sort((a, b) => b.publishedDate.localeCompare(a.publishedDate)).slice(0, 4) : [];
-  const remaining = articles.filter(article => article !== lead && !latest.includes(article));
-  // Rankings can change between requests. Keep the lead and briefs in their original slots.
-  const seen = new Set(articles.map(article => article.id));
-  for (const article of extra) {
-    if (!seen.has(article.id)) remaining.push(article);
+  const seen = new Set<string>();
+  const titles = new Set<string>();
+  function unique(article: ArticlePreview) {
+    const title = article.title.normalize().toLowerCase().replace(/[\s\p{P}\u200B-\u200D]+/gu, ' ').trim();
+    const duplicate = seen.has(article.id) || (title && titles.has(title));
     seen.add(article.id);
+    if (title) titles.add(title);
+    return !duplicate;
   }
+  const initial = section ? articles : articles.filter(unique);
+  const pool = initial.concat(supplements.filter(unique));
+  const lead = section ? undefined : pool.find(article => article.category === 'science');
+  const facts = section ? [] : pool.filter(article => article.category === 'facts').slice(0, 4);
+  const remaining = pool.filter(article => article !== lead && !facts.includes(article));
+  remaining.push(...extra.filter(unique));
   const Heading = section ? 'h1' : 'h2';
 
   return <>
-    {lead && <div className="front-page">
-      <NewsCard key={lead.id} article={lead} variant="lead" />
-      {latest.length > 0 && (
-        <aside className="latest" aria-labelledby="latest-news">
+    {(lead || facts.length > 0) && <div className="front-page">
+      {lead && <section className="science-lead" aria-labelledby="science-news">
+        <div className="section-line">
+          <h2 id="science-news">বিজ্ঞান</h2>
+          <Link href="/?category=science">সব দেখুন <ArrowRight size={17} /></Link>
+        </div>
+        <NewsCard key={lead.id} article={lead} variant="lead" />
+      </section>}
+      {facts.length > 0 && (
+        <aside className="latest" aria-labelledby="facts-news">
           <div className="section-line">
-            <h2 id="latest-news">সর্বশেষ</h2>
-            <Link href="/?sort=latest">সব দেখুন <ArrowRight size={17} /></Link>
+            <h2 id="facts-news">জানা-অজানা</h2>
+            <Link href="/?category=facts">সব দেখুন <ArrowRight size={17} /></Link>
           </div>
-          {latest.map(article => <NewsCard key={article.id} article={article} variant="brief" />)}
+          {facts.map(article => <NewsCard key={article.id} article={article} variant="brief" />)}
         </aside>
       )}
     </div>}
