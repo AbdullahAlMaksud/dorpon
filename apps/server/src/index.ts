@@ -10,7 +10,7 @@ import { seedDefaultSources } from './services/default-sources.service.js';
 
 async function main() {
   const env = loadEnv();
-  await connectDatabase(env.MONGODB_URI);
+  await connectDatabase(env.DATABASE_URL);
   await seedDefaultSources();
   await repairArchive();
   await classifyArchive();

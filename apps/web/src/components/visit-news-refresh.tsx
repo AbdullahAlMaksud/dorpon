@@ -33,7 +33,7 @@ export function VisitNewsRefresh() {
       }
       if (!result || result.reason === 'fresh' || result.reason === 'cooldown') return;
       let current = result.job;
-      // A lease can be held by a freshness check or a new job not yet visible in MongoDB.
+      // A lease can be held by a freshness check or a new job not yet visible in PostgreSQL.
       const waitingForJob = () => !current || (result.reason === 'running' && !activeStages.has(current.stage));
       for (let attempt = 0; waitingForJob() && attempt < 3; attempt++) {
         await pause(2500);

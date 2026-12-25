@@ -1,4 +1,3 @@
-import type { Types } from 'mongoose';
 import type { Category, OriginalSource, CoverImage, ArticleBlock } from '@dorpon/shared';
 import { approvedNewsSource, newsSources, articleContentVersion, dailyLongTarget, longArticleWords } from '@dorpon/shared';
 import type { PipelineProgress, PipelineResult, PipelineMode } from '@dorpon/shared';
@@ -16,7 +15,7 @@ import type { ScrapedArticle } from './scraper.service.js';
 import { readArticlePage } from './article-content.service.js';
 
 type StoredStory = {
-  _id: Types.ObjectId;
+  _id: string;
   evidenceTitle: string;
   evidenceSnippet: string;
   originalSources: OriginalSource[];
@@ -192,9 +191,7 @@ export function createNewsPipeline(env: AppEnv) {
         .sort((a, b) => b.publishedDate.getTime() - a.publishedDate.getTime() || a.url.localeCompare(b.url))[0];
       return article ? [article] : [];
     });
-    const stored = await ArticleModel.find({
-      category, 'originalSources.url': { $in: latest.map(({ url }) => url) },
-    }).select('_id title originalSources publishedDate evidenceTitle evidenceSnippet translation translatedSource coverImages body translationVersion').lean<StoredStory[]>();
+    const stored = await ArticleModel.related<StoredStory>(category, latest.map(({ url }) => url));
     return latest.map((article) => {
       const existing = stored.find(({ originalSources }) => originalSources.some(source => source.url === article.url));
       const originalSources = existing?.originalSources.filter(({ url }) => approvedNewsSource(url)) ??
@@ -339,13 +336,7 @@ export function createNewsPipeline(env: AppEnv) {
         ranked.push(...latest.map((story) => ({ ...story, category })));
         continue;
       }
-      const existing = await ArticleModel.find({
-        category,
-        $or: [
-          { publishedDate: { $gte: new Date(now.getTime() - RECONCILE_WINDOW) } },
-          { 'originalSources.url': { $in: articles.map(({ url }) => url) } },
-        ],
-      }).select('_id originalSources publishedDate evidenceTitle evidenceSnippet translation translatedSource coverImages body translationVersion').lean<StoredStory[]>();
+      const existing = await ArticleModel.related<StoredStory>(category, articles.map(({ url }) => url), new Date(now.getTime() - RECONCILE_WINDOW));
       const evidence: Evidence[] = [
         ...existing.map((item) => ({ ...item, kind: 'stored' as const })),
         ...articles.map((item) => ({ ...item, kind: 'fresh' as const })),
@@ -427,7 +418,7 @@ export function createNewsPipeline(env: AppEnv) {
           evidenceSnippet: representative.snippet,
         } as const;
         if (stored) {
-          await ArticleModel.updateOne({ _id: stored._id }, { $set: update }, { runValidators: true });
+          await ArticleModel.update(stored._id, update);
           result.articleIds.push(stored._id.toString());
           result.updatedArticles++;
         } else {

@@ -1,6 +1,6 @@
 import { load } from 'cheerio';
 import { articlePlainText, type ArticleBlock } from '@dorpon/shared';
-import { ArticleModel } from '../models/article.model.js';
+import { rows } from '../config/db.js';
 import { parseArticlePage } from './article-content.service.js';
 import { fetchPublicPage } from './feed-http.js';
 
@@ -102,9 +102,8 @@ export async function readFeature(url: string, signal: AbortSignal, request = fe
 
 export async function collectFeatures(now: Date, signal: AbortSignal) {
   const sources = await discoverFeatures(signal);
-  const published = new Set(await ArticleModel.distinct('translatedSource.url', {
-    category: 'facts', 'translatedSource.url': { $in: sources.flatMap(source => source.urls) },
-  }));
+  const published = new Set((await rows<{url:string}>(`SELECT "translatedSource"->>'url' AS url FROM articles
+    WHERE category='facts' AND "translatedSource"->>'url'=ANY($1)`, [sources.flatMap(source => source.urls)])).map(row => row.url));
   const active = sources.filter(source => source.urls.length);
   const candidates = active.map(({ urls }) => {
     const unseen = urls.filter(url => !published.has(url));

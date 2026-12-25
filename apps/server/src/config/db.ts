@@ -1,56 +1,58 @@
-import mongoose from 'mongoose';
-import { ArticleModel } from '../models/article.model.js';
-import { PipelineLeaseModel } from '../models/pipeline-lease.model.js';
-import { SourceModel } from '../models/source.model.js';
-import { PipelineJobModel } from '../models/pipeline-job.model.js';
+import { categoryKeys, scienceTopicKeys } from '@dorpon/shared';
+import pg from 'pg';
 
-export async function connectDatabase(uri: string) {
-  await mongoose.connect(uri, {
-    serverSelectionTimeoutMS: 5000,
-    socketTimeoutMS: 15000,
-    autoIndex: false,
-    bufferCommands: false,
-  });
+export let pool: pg.Pool;
+export const schema = `
+CREATE TABLE IF NOT EXISTS articles (
+  _id text PRIMARY KEY, title text NOT NULL, summary text[] NOT NULL,
+  translation text[] NOT NULL DEFAULT '{}', body jsonb NOT NULL DEFAULT '[]',
+  "translationVersion" integer DEFAULT 1, "coverImages" jsonb NOT NULL DEFAULT '[]',
+  "translatedSource" jsonb, category text NOT NULL CHECK (category IN ('${categoryKeys.join("','")}')),
+  topic text CHECK (topic IN ('${scienceTopicKeys.join("','")}')),
+  "sourceCount" integer NOT NULL CHECK ("sourceCount" >= 1), "originalSources" jsonb NOT NULL,
+  "publishedDate" timestamptz NOT NULL, "editionDay" text, "editionSlot" integer,
+  "sourceWords" integer, "featureKey" text UNIQUE, "evidenceTitle" text NOT NULL,
+  "evidenceSnippet" text DEFAULT '', "selectionMode" text DEFAULT 'trending' CHECK ("selectionMode" IN ('trending','latest','discovery','popular','feature')),
+  "createdAt" timestamptz NOT NULL, "updatedAt" timestamptz NOT NULL,
+  UNIQUE ("editionDay", category, "editionSlot")
+);
+CREATE UNIQUE INDEX IF NOT EXISTS translated_url ON articles (("translatedSource"->>'url'));
+CREATE INDEX IF NOT EXISTS edition_counts ON articles ("createdAt", category);
+CREATE INDEX IF NOT EXISTS published ON articles ("publishedDate" DESC, _id DESC);
+CREATE INDEX IF NOT EXISTS article_topic ON articles (category, topic, "publishedDate" DESC);
+CREATE TABLE IF NOT EXISTS sources (
+  _id text PRIMARY KEY, name varchar(100) NOT NULL, url varchar(2048) UNIQUE NOT NULL,
+  "isActive" boolean NOT NULL DEFAULT true, "createdAt" timestamptz NOT NULL DEFAULT now(),
+  "updatedAt" timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS pipeline_jobs (_id text PRIMARY KEY, data jsonb NOT NULL);
+CREATE INDEX IF NOT EXISTS latest_job ON pipeline_jobs ((data->>'startedAt') DESC);
+CREATE TABLE IF NOT EXISTS pipeline_leases (_id text PRIMARY KEY, owner text NOT NULL, "expiresAt" timestamptz NOT NULL);
+CREATE TABLE IF NOT EXISTS gemini_budgets (_id text PRIMARY KEY, calls integer NOT NULL CHECK (calls >= 0));
+`;
 
-  // Keep each translated original unique while allowing coverage links across translations.
-  await ArticleModel.collection.createIndex({ 'translatedSource.url': 1 }, {
-    unique: true, partialFilterExpression: { 'translatedSource.url': { $type: 'string' } },
-  });
-  const indexes = await ArticleModel.collection.indexes();
-  if (indexes.some((index) => index.name === 'originalSources.url_1' && index.unique)) {
-    try {
-      await ArticleModel.collection.dropIndex('originalSources.url_1');
-    } catch (error) {
-      if (!(typeof error === 'object' && error && 'code' in error && error.code === 27)) throw error;
-    }
-  }
-  await Promise.all([
-    ArticleModel.createIndexes(),
-    SourceModel.createIndexes(),
-    PipelineJobModel.createIndexes(),
-    PipelineLeaseModel.init(),
-  ]);
+export async function connectDatabase(connectionString: string) {
+  pool = new pg.Pool({ connectionString, connectionTimeoutMillis: 5000, statement_timeout: 30000 });
+  pool.on('error', error => console.error('PostgreSQL idle connection error', error.name));
+  await pool.query(schema);
 }
 
-export function disconnectDatabase() {
-  return mongoose.disconnect();
+export async function disconnectDatabase() {
+  await pool?.end();
 }
 
-export function databaseIsConnected() {
-  return mongoose.connection.readyState === 1;
+export async function databaseIsConnected() {
+  return pool.query('SELECT 1').then(() => true, () => false);
 }
 
 export function databaseStartupHint(error: unknown) {
-  if (typeof error !== 'object' || error === null) return undefined;
-
-  if ('syscall' in error && (error.syscall === 'querySrv' || error.syscall === 'queryTxt')) {
-    return 'MongoDB DNS lookup failed. In Atlas Connect > Drivers, turn off SRV Connection String and use the standard mongodb:// URI.';
+  if (error instanceof pg.DatabaseError || (error instanceof Error && 'code' in error)) {
+    return 'Check DATABASE_URL, PostgreSQL access and schema permissions.';
   }
-  if ('code' in error && error.code === 18) {
-    return 'MongoDB authentication failed. Check the database username, password, and authSource.';
-  }
-  if ('name' in error && (error.name === 'MongooseServerSelectionError' || error.name === 'MongoServerSelectionError')) {
-    return 'Could not reach MongoDB. Check the database is running and reachable. For Atlas, check the IP Access List.';
-  }
-  return undefined;
 }
+
+export async function rows<T extends pg.QueryResultRow>(sql: string, values: unknown[] = []) {
+  return (await pool.query<T>(sql, values)).rows;
+}
+
+export const db = { rows };

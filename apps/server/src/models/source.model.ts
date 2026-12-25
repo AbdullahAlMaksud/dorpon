@@ -1,11 +1,13 @@
-import { Schema, model } from 'mongoose';
+import { randomBytes } from 'node:crypto';
+import { pool, rows } from '../config/db.js';
 
-const schema = new Schema({
-  name: { type: String, required: true, trim: true, maxlength: 100 },
-  url: { type: String, required: true, unique: true, maxlength: 2048 },
-  isActive: { type: Boolean, required: true, default: true },
-}, { timestamps: true });
-
-schema.index({ isActive: 1, _id: 1 });
-
-export const SourceModel = model('Source', schema);
+export const SourceModel = {
+  async create(input: { name: string; url: string; isActive: boolean }) {
+    const id = randomBytes(12).toString('hex');
+    await pool.query('INSERT INTO sources (_id,name,url,"isActive") VALUES ($1,$2,$3,$4)', [id,input.name,input.url,input.isActive]);
+    return { id, ...input };
+  },
+  active(urls: string[]) {
+    return rows<{name: string; url: string}>('SELECT name,url FROM sources WHERE "isActive" AND url=ANY($1) ORDER BY _id', [urls]);
+  },
+};

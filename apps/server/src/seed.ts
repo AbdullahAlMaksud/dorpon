@@ -5,13 +5,13 @@ import { seedDefaultSources } from './services/default-sources.service.js';
 async function seed() {
   const env = databaseEnvSchema.safeParse(process.env);
   if (!env.success) {
-    console.error('Seed failed. Set MONGODB_URI in apps/server/.env to a mongodb:// or mongodb+srv:// connection string.');
+    console.error('Seed failed. Set DATABASE_URL in apps/server/.env to a postgresql:// connection string.');
     process.exitCode = 1;
     return;
   }
 
   try {
-    await connectDatabase(env.data.MONGODB_URI);
+    await connectDatabase(env.data.DATABASE_URL);
     await seedDefaultSources();
   } finally {
     await disconnectDatabase();

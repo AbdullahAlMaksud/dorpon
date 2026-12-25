@@ -2,7 +2,7 @@ import { articleBodySchema, articleContentVersion, newsHeadlineSchema } from '@d
 import { assertTranslationNumbers } from './translation-numbers.js';
 import type { ArticleBlock, CoverImage, OriginalSource } from '@dorpon/shared';
 import { z } from 'zod';
-import { ArticleModel } from '../models/article.model.js';
+import { rows } from '../config/db.js';
 import { edition } from './publication.service.js';
 
 export type Feature = {
@@ -138,7 +138,7 @@ export function museumFeature(raw: unknown, entity: unknown): Feature | undefine
 const collection = 'https://collectionapi.metmuseum.org/public/collection/';
 export async function featuresForToday(now: Date, count: number, signal: AbortSignal) {
   if (!count) return [];
-  const published = new Set(await ArticleModel.distinct('featureKey', { category: 'facts' }));
+  const published = new Set((await rows<{key:string}>(`SELECT "featureKey" AS key FROM articles WHERE category='facts'`)).map(row => row.key));
   const features = editorial.filter(row => !published.has(row.key)).slice(0, count);
   if (features.length >= count) return features;
   try {

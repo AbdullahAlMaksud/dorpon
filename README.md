@@ -7,7 +7,7 @@ Dorpon collects news from international RSS feeds, groups coverage of the same e
 [![Next.js](https://img.shields.io/badge/Next.js-16-black?style=for-the-badge&logo=next.js)](https://nextjs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-3-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
-[![MongoDB](https://img.shields.io/badge/MongoDB-Database-47A248?style=for-the-badge&logo=mongodb&logoColor=white)](https://www.mongodb.com/)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Database-47A248?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![Gemini](https://img.shields.io/badge/Google-Gemini-4285F4?style=for-the-badge)](https://ai.google.dev/gemini-api/docs/pricing)
 
 ---
@@ -33,7 +33,7 @@ Dorpon collects news from international RSS feeds, groups coverage of the same e
 
 **Dorpon** presents translated reports in a newspaper layout with a lead story, a latest-news column and an archive. The pipeline collects headlines and snippets from six approved publishers, filters for science, and groups coverage of the same event. It translates an original report for each selected story, then saves the Bangla article with its translated source and links to related coverage.
 
-The reader and backend share TypeScript types and Zod schemas for articles, sources, and pipeline progress. Next.js serves the reader, Hono runs the collection and translation pipeline, and MongoDB stores articles and job state.
+The reader and backend share TypeScript types and Zod schemas for articles, sources, and pipeline progress. Next.js serves the reader, Hono runs the collection and translation pipeline, and PostgreSQL stores articles and job state.
 
 ---
 
@@ -76,7 +76,7 @@ The active sections come from [approved feeds](packages/shared/src/constants/new
 | Area | Technologies |
 |---|---|
 | Web reader | Next.js 16 App Router, React 19, Tailwind CSS 3, Radix UI, and Lucide React |
-| Backend | Node.js, Hono, Mongoose, and MongoDB |
+| Backend | Node.js, Hono, node-postgres, and PostgreSQL |
 | News processing | RSS Parser, Cheerio, Gemini structured output, and node-cron |
 | Shared validation | TypeScript 5 and Zod 4 |
 | Workspace tooling | pnpm 10, Turborepo, and Node.js test runner |
@@ -90,7 +90,7 @@ The active sections come from [approved feeds](packages/shared/src/constants/new
 
 - [Node.js](https://nodejs.org/) 24.x or 22.12+ on the 22.x line
 - [pnpm](https://pnpm.io/installation) 10.34.9, as pinned in the root manifest
-- A reachable MongoDB instance and a [free Gemini API project](https://aistudio.google.com/api-keys)
+- A reachable PostgreSQL instance and a [free Gemini API project](https://aistudio.google.com/api-keys)
 
 ### Initial Monorepo Setup
 
@@ -102,9 +102,20 @@ pnpm install --frozen-lockfile
 
 For **reader-only development**, set `NEWS_API_URL` in `apps/web/.env.local` to a running Dorpon API and `SITE_URL` to `http://localhost:3000`. Run `pnpm dev:reader`. Leaving `API_SECRET` unset disables manual and visit-triggered collection in the reader.
 
+### One-time MongoDB import
+
+Before starting or seeding the API, back up MongoDB and pause all writers, including cron and visitor-triggered runs. Use an empty PostgreSQL database. Set `DATABASE_URL` (prefer a direct connection) and a read-only `MONGODB_URI` including the source database name in `apps/server/.env`. Install development dependencies, then run from the repository root.
+
+```sh
+pnpm --filter @dorpon/shared build
+pnpm --filter @dorpon/server db:migrate
+```
+
+The importer expects at least one article. It copies the five application collections in batches, verifies mapped rows and counts, then commits one transaction. Identical retries are safe before startup. Conflicts roll back all imported rows. Schema creation is separate. Keep writers paused until you see `Migration committed.` and compare the reported counts. Remove the MongoDB URI, set `DATABASE_URL` on Render, start the new API and verify /health and existing article links. Keep the old database for recovery. Reconcile any new writes before switching back.
+
 For **local collection and translation** follow these steps.
 
-1. Copy [apps/server/.env.example](apps/server/.env.example) to `apps/server/.env`. Set `MONGODB_URI`, `GEMINI_API_KEY`, and an `API_SECRET` of at least 32 characters.
+1. Copy [apps/server/.env.example](apps/server/.env.example) to `apps/server/.env`. Set `DATABASE_URL`, `GEMINI_API_KEY`, and an `API_SECRET` of at least 32 characters.
 2. Copy [apps/web/.env.example](apps/web/.env.example) to `apps/web/.env.local`. Set `SITE_URL=http://localhost:3000`, keep `NEWS_API_URL=http://127.0.0.1:4000`, and use the same `API_SECRET`.
 3. Start the reader and API from the repository root.
 
@@ -124,7 +135,7 @@ Open the [local reader](http://localhost:3000). The backend registers the defaul
 | `pnpm dev` | Builds the shared package and starts the workspace development tasks. |
 | `pnpm build` | Builds the shared package, backend, and reader. The reader build uses the configured news API to generate the sitemap. |
 | `pnpm typecheck` | Checks TypeScript across the workspace. |
-| `pnpm seed` | Builds the shared package and registers the default RSS sources in MongoDB. |
+| `pnpm seed` | Builds the shared package and registers the default RSS sources in PostgreSQL. |
 | `pnpm pipeline:run` | Starts and monitors a news run against the running local API. |
 | `pnpm --filter @dorpon/server test` | Runs backend tests for article extraction, headline and numeral validation, and refresh behavior. |
 | `pnpm --filter @dorpon/server mcp:check` | Checks MCP tool discovery, news lookup, and mutation authorization against the running local API. |
@@ -135,9 +146,9 @@ Open the [local reader](http://localhost:3000). The backend registers the defaul
 
 | Service | Setting | Purpose |
 |---|---|---|
-| API | `MONGODB_URI` | MongoDB connection string. |
+| API | `DATABASE_URL` | PostgreSQL connection string. |
 | API | `GEMINI_API_KEY` | Render only. Select an unbilled project. The backend calls `gemini-3.5-flash-lite` directly and pauses on confirmed daily provider exhaustion until Pacific midnight. |
-| API | `AI_REQUEST_INTERVAL_MS` | Default 10000. Retries and all job modes share a MongoDB budget of 50 generation requests per Dhaka day. |
+| API | `AI_REQUEST_INTERVAL_MS` | Default 10000. Retries and all job modes share a PostgreSQL budget of 50 generation requests per Dhaka day. |
 | API and reader | `API_SECRET` | Shared server-side secret for protected pipeline requests. |
 | API | `CORS_ORIGINS` | Comma-separated browser origins allowed by the API. |
 | API | `PIPELINE_CRON`, `PIPELINE_TIMEZONE` | Schedule for the running backend. The defaults are 07:00 in `Asia/Dhaka`. |

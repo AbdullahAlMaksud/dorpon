@@ -26,5 +26,5 @@ export const errorMiddleware: ErrorHandler = (error, context) => {
 };
 
 export function isDuplicateKey(error: unknown) {
-  return typeof error === 'object' && error !== null && 'code' in error && error.code === 11000;
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === '23505';
 }

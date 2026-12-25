@@ -37,13 +37,10 @@ function harness() {
     return true;
   }
   const store = {
-    findOne(filter: Record<string, unknown> = {}) {
-      return { sort() { return this; }, async lean() {
-        if (failReads) throw new Error('Database unavailable');
-        return structuredClone(records.filter((row) => matches(row, filter)).sort((a, b) => +b.startedAt - +a.startedAt)[0] ?? null);
-      } };
+    async get(id?: string) {
+      if (failReads) throw new Error('Database unavailable');
+      return structuredClone(records.filter(row => !id || row._id === id).sort((a,b) => +b.startedAt - +a.startedAt)[0] ?? null);
     },
-    findById(id: string) { return { lean: async () => structuredClone(records.find((row) => row._id === id) ?? null) }; },
     async create(input: Partial<RecordJob>) {
       const row = { processed: 0, total: 0, saved: 0, articleIds: [], fallbackUsed: false, ...input } as RecordJob;
       records.push(row);

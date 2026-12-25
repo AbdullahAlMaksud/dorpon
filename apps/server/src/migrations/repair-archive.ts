@@ -1,3 +1,4 @@
+import { rows } from '../config/db.js';
 import { articleBodySchema, articleContentVersion, articlePlainText, articleTextSegments, coverImageSchema } from '@dorpon/shared';
 import type { Article } from '@dorpon/shared';
 import { ArticleModel } from '../models/article.model.js';
@@ -41,15 +42,16 @@ export function correctArticle(article: Archived, correction: Correction, revisi
 // Both reads and writes match the reviewed revision. Later edits and restarts are safe.
 export async function repairArchive() {
   const corrections = [...archive, ...december16];
-  const revisions = corrections.map(({ id, updatedAt, revisedAt }) => ({
-    _id: id, updatedAt: { $in: revisedAt ? [new Date(updatedAt), new Date(revisedAt)] : [new Date(updatedAt)] },
-  }));
-  const articles = await ArticleModel.find({ $or: revisions })
-    .select('_id updatedAt body translation coverImages').lean<(Archived & { _id: { toString(): string }; updatedAt: Date })[]>();
+  const articles = await rows<Archived & { _id: string; updatedAt: Date }>(
+    'SELECT _id,"updatedAt",body,translation,"coverImages" FROM articles WHERE _id=ANY($1)', [corrections.map(c => c.id)]);
   for (const article of articles) {
     const index = corrections.findIndex(item => item.id === article._id.toString());
     try {
-      await ArticleModel.updateOne({ _id: article._id.toString(), updatedAt: article.updatedAt }, { $set: correctArticle(article, corrections[index]!, article.updatedAt.toISOString()) }, { runValidators: true });
+      const correction = corrections[index]!;
+      const revision = article.updatedAt.toISOString();
+      if ([correction.updatedAt, correction.revisedAt].includes(revision)) {
+        await ArticleModel.update(article._id, correctArticle(article, correction, revision), article.updatedAt);
+      }
     } catch (error) {
       console.error('Archive correction failed', { id: article._id, errorType: error instanceof Error ? error.name : 'Unknown' });
     }

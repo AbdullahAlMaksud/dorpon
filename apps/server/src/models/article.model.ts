@@ -1,50 +1,34 @@
-import { categoryKeys, scienceTopicKeys } from '@dorpon/shared';
-import { Schema, model } from 'mongoose';
+import { randomBytes } from 'node:crypto';
+import { pool, rows } from '../config/db.js';
+import type { NewsRow } from '../services/news.service.js';
 
-const originalSource = new Schema({
-  name: { type: String, required: true },
-  url: { type: String, required: true },
-}, { _id: false });
+export const articleDefaults = {
+  translation: [], body: [], translationVersion: 1, coverImages: [], evidenceSnippet: '', selectionMode: 'trending',
+};
 
-const schema = new Schema({
-  title: { type: String, required: true },
-  summary: { type: [String], required: true },
-  translation: { type: [String], default: [] },
-  body: { type: [Schema.Types.Mixed], default: [] },
-  translationVersion: { type: Number, default: 1 },
-  coverImages: { type: [new Schema({
-    src: { type: String, required: true },
-    alt: { type: String, default: '' },
-    credit: { type: String, default: '' },
-  }, { _id: false })], default: [] },
-  translatedSource: { type: originalSource, required: false },
-  category: { type: String, enum: categoryKeys, required: true },
-  topic: { type: String, enum: scienceTopicKeys },
-  sourceCount: { type: Number, required: true, min: 1 },
-  originalSources: { type: [originalSource], required: true },
-  publishedDate: { type: Date, required: true },
-  editionDay: String,
-  editionSlot: Number,
-  sourceWords: Number,
-  featureKey: String,
-  evidenceTitle: { type: String, required: true },
-  evidenceSnippet: { type: String, default: '' },
-  selectionMode: { type: String, enum: ['trending', 'latest', 'discovery', 'popular', 'feature'], default: 'trending' },
-}, { timestamps: true });
-
-schema.index({ editionDay: 1, category: 1, editionSlot: 1 }, {
-  unique: true, partialFilterExpression: { editionSlot: { $type: 'number' } },
-});
-schema.index({ featureKey: 1 }, { unique: true, partialFilterExpression: { featureKey: { $type: 'string' } } });
-schema.index({ createdAt: 1, category: 1 });
-schema.index({ 'translatedSource.url': 1 }, {
-  unique: true,
-  partialFilterExpression: { 'translatedSource.url': { $type: 'string' } },
-});
-schema.index({ 'originalSources.url': 1 });
-schema.index({ publishedDate: -1 });
-schema.index({ sourceCount: -1, publishedDate: -1, _id: -1 });
-schema.index({ category: 1, sourceCount: -1, publishedDate: -1, _id: -1 });
-schema.index({ category: 1, topic: 1, publishedDate: -1 });
-
-export const ArticleModel = model('Article', schema);
+export const ArticleModel = {
+  async create(input: Record<string, unknown> & { createdAt: Date; editionSlot: number }) {
+    const article = { ...articleDefaults, ...input, _id: randomBytes(12).toString('hex'), updatedAt: input.createdAt };
+    await pool.query('INSERT INTO articles SELECT * FROM jsonb_populate_record(NULL::articles, $1)', [article]);
+    return article;
+  },
+  async findById(id: string) {
+    return (await rows<NewsRow & { selectionMode: string; featureKey?: string }>(
+      'SELECT * FROM articles WHERE _id=$1', [id]))[0];
+  },
+  related<T extends Record<string, unknown>>(category: string, urls: string[], since?: Date) {
+    return rows<T>(`SELECT * FROM articles WHERE category=$1 AND ("publishedDate" >= $3 OR EXISTS (
+      SELECT FROM jsonb_array_elements("originalSources") s WHERE s->>'url'=ANY($2::text[])
+    ))`, [category, urls, since]);
+  },
+  async update(id: string, patch: object, revision?: Date) {
+    // Populate from the existing row so omitted fields (including edition metadata) survive.
+    await pool.query(`UPDATE articles a SET
+      (title,summary,translation,body,"translationVersion","coverImages","translatedSource",category,topic,
+       "sourceCount","originalSources","publishedDate","sourceWords","evidenceTitle","evidenceSnippet","selectionMode","updatedAt") =
+      (SELECT title,summary,translation,body,"translationVersion","coverImages","translatedSource",category,topic,
+       "sourceCount","originalSources","publishedDate","sourceWords","evidenceTitle","evidenceSnippet","selectionMode",date_trunc('milliseconds',now())
+       FROM jsonb_populate_record(a,$2) p)
+      WHERE _id=$1 AND ($3::timestamptz IS NULL OR "updatedAt"=$3)`, [id, patch, revision]);
+  },
+};

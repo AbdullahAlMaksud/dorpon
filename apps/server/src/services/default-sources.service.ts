@@ -1,19 +1,12 @@
 import { newsSources } from '@dorpon/shared';
-import { SourceModel } from '../models/source.model.js';
+import { randomBytes } from 'node:crypto';
+import { pool } from '../config/db.js';
 
 export async function seedDefaultSources() {
-  await SourceModel.updateMany({ url: { $nin: newsSources.map(({ url }) => url) }, isActive: true }, { $set: { isActive: false } });
-  const now = new Date();
-  const operations = newsSources.map(({ name, url }) => {
-    return {
-      updateOne: {
-        filter: { url },
-        update: { $set: { name }, $setOnInsert: { isActive: true, createdAt: now, updatedAt: now } },
-        upsert: true,
-      },
-    };
-  });
-
-  const { upsertedCount, matchedCount } = await SourceModel.bulkWrite(operations, { timestamps: false });
-  console.info('RSS sources ready. Added %d, already present %d.', upsertedCount, matchedCount);
+  const feeds = newsSources.map(({ name, url }) => ({ _id: randomBytes(12).toString('hex'), name, url }));
+  await pool.query(`WITH feeds AS (SELECT * FROM jsonb_to_recordset($1) AS f(_id text,name text,url text)),
+    disabled AS (UPDATE sources SET "isActive"=false,"updatedAt"=now()
+      WHERE "isActive" AND url NOT IN (SELECT url FROM feeds))
+    INSERT INTO sources (_id,name,url) SELECT * FROM feeds
+    ON CONFLICT (url) DO UPDATE SET name=excluded.name WHERE sources.name<>excluded.name`, [JSON.stringify(feeds)]);
 }

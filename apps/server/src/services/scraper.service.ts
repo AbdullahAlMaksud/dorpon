@@ -75,7 +75,7 @@ function articleUrl(rawUrl: string, feedUrl: URL) {
 }
 
 export async function scrapeRecentArticles(now: Date, signal: AbortSignal, latest = false) {
-  const sources = await SourceModel.find({ isActive: true, url: { $in: newsSources.map(({ url }) => url) } }).sort({ _id: 1 }).lean();
+  const sources = await SourceModel.active(newsSources.map(({ url }) => url));
   const articles = new Map<string, ScrapedArticle>();
   const failedSources: string[] = [];
   const oldest = latest ? Number.NEGATIVE_INFINITY : now.getTime() - DAY;

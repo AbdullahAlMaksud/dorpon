@@ -29,11 +29,11 @@ export function createApp(env: AppEnv, pipeline: NewsPipeline) {
     error: { code: 'NOT_FOUND', message: 'Endpoint not found' },
   }, 404));
 
-  app.get('/health', (context) => {
+  app.get('/health', async (context) => {
     context.header('Cache-Control', 'no-store');
     const revision = process.env.RENDER_GIT_COMMIT;
     if (revision && /^[a-f0-9]{40}$/i.test(revision)) context.header('X-Revision', revision.slice(0, 12));
-    if (!databaseIsConnected()) throw new AppError(503, 'DATABASE_UNAVAILABLE', 'Database unavailable');
+    if (!await databaseIsConnected()) throw new AppError(503, 'DATABASE_UNAVAILABLE', 'Database unavailable');
     return context.json({ status: 'ok' });
   });
   app.route('/api/v1/news', newsRoutes);

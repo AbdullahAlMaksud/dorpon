@@ -1,3 +1,4 @@
+import { db } from '../config/db.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { activeCategories, isApprovedFetchUrl, newsQuerySchema } from '@dorpon/shared';
@@ -35,7 +36,7 @@ test('long articles have two places per day and short stories retain importance 
 });
 
 test('publishing rechecks the remaining long places across sections after a partial run', async t => {
-  t.mock.method(ArticleModel, 'aggregate', async () => [
+  t.mock.method(db, 'rows', async () => [
     { _id: 'science', count: 4, long: 1 }, { _id: 'facts', count: 3, long: 0 },
   ]);
   const create = t.mock.method(ArticleModel, 'create', async (row: unknown) => row);
@@ -97,7 +98,7 @@ test('a translated feature needs a matching approved original, while editorial f
   const row = { _id: id, category: 'facts', selectionMode: 'feature', featureKey: 'one', publishedDate: new Date(),
     title: 'ইতিহাসের নানা অজানা কথা', translation: ['ইতিহাস'], summary: ['ইতিহাস'],
     originalSources: [source], translatedSource: { ...source } as typeof source | undefined };
-  t.mock.method(ArticleModel, 'findById', () => ({ lean: async () => row }));
+  t.mock.method(ArticleModel, 'findById', async () => row);
   assert.equal((await findArticle(id)).sourceCount, 1);
   row.translatedSource = { ...source, url: 'https://www.thoughtco.com/other-1234567' };
   await assert.rejects(findArticle(id), /Article not found/);
@@ -149,9 +150,9 @@ test('museum material must be public domain with two matching identifiers', () =
 
 test('news pagination supports the front page boundary and retains normal page offsets', async t => {
   const offsets: number[] = [];
-  t.mock.method(ArticleModel, 'aggregate', async (pipeline: { $skip?: number; $limit?: number }[]) => {
-    offsets.push(pipeline.find(step => step.$skip !== undefined)!.$skip!);
-    assert.equal(pipeline.find(step => step.$limit)!.$limit, 13);
+  t.mock.method(db, 'rows', async (_sql: string, values: number[]) => {
+    offsets.push(values[9]!);
+    assert.equal(values[8], 13);
     return [];
   });
   for (const query of ['page=2&offset=13', 'page=3&offset=25', 'page=2', 'page=3&category=science']) {

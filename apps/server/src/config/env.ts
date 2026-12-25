@@ -2,7 +2,7 @@ import cron from 'node-cron';
 import { z } from 'zod';
 
 export const databaseEnvSchema = z.object({
-  MONGODB_URI: z.string().regex(/^mongodb(?:\+srv)?:\/\//),
+  DATABASE_URL: z.string().regex(/^postgres(?:ql)?:\/\//),
 });
 
 const schema = databaseEnvSchema.extend({

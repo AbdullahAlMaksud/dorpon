@@ -1,10 +1,11 @@
+import { db } from '../config/db.js';
 import { activeCategories, articlePreviewSchema, articleSchema, newsListSchema, newsSources, approvedNewsSource } from '@dorpon/shared';
 import type { NewsQuery, OriginalSource, CoverImage, ArticleBlock } from '@dorpon/shared';
 import { ArticleModel } from '../models/article.model.js';
 import { AppError } from '../middleware/error.middleware.js';
 import { isPublisherArticle, publisherPattern } from './publisher-features.js';
 
-type NewsRow = {
+export type NewsRow = {
   _id: { toString(): string };
   title: string;
   summary: string[];
@@ -24,10 +25,6 @@ const approvedArticlePattern = '^https?://(?:[a-z0-9-]+\\.)*(' +
   newsSources.map(({ domain }) => domain.replaceAll('.', '\\.')).join('|') + ')/';
 
 const featurePattern = '^https://(about[.]usps[.]com|postalmuseum[.]si[.]edu|www[.]usgs[.]gov|doc[.]esri[.]com|www[.]metmuseum[.]org|www[.]wikidata[.]org)/';
-const sourcePattern = { $cond: [{ $eq: ['$category', 'facts'] },
-  { $cond: [{ $eq: [{ $type: '$translatedSource.url' }, 'string'] }, '^https://([^/]+)/', featurePattern] },
-  approvedArticlePattern] };
-
 function toPreview(article: NewsRow) {
   const paragraph = article.translation?.find((text) => /[\u0980-\u09ff]/u.test(text)) ??
     article.summary.find((text) => /[\u0980-\u09ff]/u.test(text)) ?? article.title;
@@ -51,40 +48,32 @@ function toPreview(article: NewsRow) {
 async function rankedRows({ category, topic, limit, page, offset, q, sort }: NewsQuery) {
   const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000);
   // Current coverage leads the feed. Older coverage remains available in the archive.
-  const filter = {
-    category: { $in: activeCategories.filter((key) => !category || key === category) },
-    ...(topic ? { topic } : {}),
-    'translation.0': { $exists: true },
-    $or: [
-      { category: 'science', 'translatedSource.url': { $regex: approvedArticlePattern, $options: 'i' } },
-      { category: 'facts', selectionMode: 'feature', featureKey: { $type: 'string' }, 'translatedSource.url': { $exists: false } },
-      { category: 'facts', selectionMode: 'feature', featureKey: { $type: 'string' },
-        'translatedSource.url': { $regex: publisherPattern, $options: 'i' },
-        originalSources: { $size: 1 },
-        $expr: { $eq: ['$translatedSource.url', { $arrayElemAt: ['$originalSources.url', 0] }] } },
-    ],
-    ...(q ? { $expr: { $gte: [{ $indexOfCP: ['$title', { $literal: q }] }, 0] } } : {}),
-  };
-  return ArticleModel.aggregate<NewsRow>([
-    { $match: filter },
-    { $set: { originalSources: { $filter: {
-      input: '$originalSources', as: 'source',
-      cond: { $regexMatch: { input: '$$source.url', regex: sourcePattern, options: 'i' } },
-    } } } },
-    { $set: { sourceCount: { $size: { $setUnion: [{ $map: {
-      input: '$originalSources', as: 'source',
-      in: { $let: {
-        vars: { publisher: { $regexFind: { input: '$$source.url', regex: sourcePattern, options: 'i' } } },
-        in: { $toLower: { $arrayElemAt: ['$$publisher.captures', 0] } },
-      } },
-    } }, []] } } } },
-    { $match: { $or: [{ sourceCount: { $gte: 2 } }, { selectionMode: { $in: ['latest', 'discovery', 'popular'] }, sourceCount: { $gte: 1 } },
-      { category: 'facts', 'translatedSource.url': { $exists: true }, sourceCount: 1 }] } },
-    { $addFields: { current: { $gte: ['$publishedDate', cutoff] } } },
-    { $sort: sort === 'latest' ? { publishedDate: -1, _id: -1 } : { current: -1, sourceCount: -1, publishedDate: -1, _id: -1 } },
-    { $skip: offset ?? (page - 1) * limit },
-    { $limit: limit + 1 },
-    { $project: { title: 1, summary: 1, category: 1, topic: 1, sourceCount: 1, publishedDate: 1, updatedAt: 1, originalSources: 1, translation: 1, translatedSource: 1, coverImages: 1, body: 1 } },
+  return db.rows<NewsRow>(`
+    SELECT a._id, title, summary, category, topic, "publishedDate", "updatedAt", translation,
+      "translatedSource", "coverImages", body, approved.sources AS "originalSources", approved.n AS "sourceCount"
+    FROM articles a
+    CROSS JOIN LATERAL (
+      SELECT jsonb_agg(s ORDER BY ord) AS sources, count(DISTINCT lower(matches[1]))::int AS n
+      FROM jsonb_array_elements(a."originalSources") WITH ORDINALITY AS items(s,ord)
+      CROSS JOIN LATERAL regexp_matches(s->>'url', CASE
+        WHEN a.category='science' THEN $1
+        WHEN a."translatedSource"->>'url' IS NULL THEN $2
+        ELSE '^https://([^/]+)/' END, 'i') AS matches
+    ) approved
+    WHERE category=ANY($3) AND ($4::text IS NULL OR topic=$4)
+      AND cardinality(translation)>0 AND ($5::text IS NULL OR strpos(title,$5)>0)
+      AND ((category='science' AND "translatedSource"->>'url' ~* $1)
+        OR (category='facts' AND "selectionMode"='feature' AND "featureKey" IS NOT NULL
+          AND ("translatedSource"->>'url' IS NULL OR (
+            "translatedSource"->>'url' ~* $6 AND jsonb_array_length("originalSources")=1
+            AND "translatedSource"->>'url'="originalSources"->0->>'url'))))
+      AND (approved.n>=2 OR (approved.n=1 AND ("selectionMode" IN ('latest','discovery','popular')
+        OR (category='facts' AND "translatedSource"->>'url' IS NOT NULL))))
+    ORDER BY CASE WHEN $7 THEN "publishedDate">=$8 END DESC,
+      CASE WHEN $7 THEN approved.n END DESC, "publishedDate" DESC, _id DESC
+    LIMIT $9 OFFSET $10`, [
+    approvedArticlePattern, featurePattern, activeCategories.filter(key => !category || key === category),
+    topic, q, publisherPattern, sort !== 'latest', cutoff, limit + 1, offset ?? (page - 1) * limit,
   ]);
 }
 
@@ -108,18 +97,18 @@ export async function getTrendingNews(category: NewsQuery['category'], limit: nu
 }
 
 export async function findArticle(id: string) {
-  const article = await ArticleModel.findById(id).lean();
+  const article = await ArticleModel.findById(id);
   if (article?.category === 'facts' && article.selectionMode === 'feature' && article.featureKey) {
     if (article.translatedSource) {
       const source = article.translatedSource;
-      if (!isPublisherArticle(source.url) || article.originalSources.length !== 1 || source.url !== article.originalSources[0]?.url || !article.translation.length) {
+      if (!isPublisherArticle(source.url) || article.originalSources.length !== 1 || source.url !== article.originalSources[0]?.url || !article.translation?.length) {
         throw new AppError(404, 'ARTICLE_NOT_FOUND', 'Article not found');
       }
       return toArticle({ ...article, originalSources: [source], sourceCount: 1 });
     }
     const originalSources = article.originalSources.filter(({ url }) => new RegExp(featurePattern, 'i').test(url));
     const sourceCount = new Set(originalSources.map(({ url }) => new URL(url).hostname)).size;
-    if (sourceCount >= 2 && article.translation.length) return toArticle({ ...article, originalSources, sourceCount });
+    if (sourceCount >= 2 && article.translation?.length) return toArticle({ ...article, originalSources, sourceCount });
   }
   if (!article || article.category !== 'science' || !activeCategories.includes(article.category) || !approvedNewsSource(article.translatedSource?.url ?? '')) {
     throw new AppError(404, 'ARTICLE_NOT_FOUND', 'Article not found');

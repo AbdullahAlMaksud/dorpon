@@ -1,5 +1,5 @@
 import type { ScienceTopic } from '@dorpon/shared';
-import { ArticleModel } from '../models/article.model.js';
+import { pool, rows } from '../config/db.js';
 
 // Older editions have English source headlines but no topic from the science filter.
 const subjects: [ScienceTopic, RegExp][] = [
@@ -28,17 +28,14 @@ export function archiveTopic(headline: string, title = ''): ScienceTopic {
 }
 
 export async function classifyArchive() {
-  const filter = { category: 'science', topic: { $exists: false } } as const;
-  const articles = ArticleModel.find(filter).select('_id title evidenceTitle').lean().cursor();
-  for await (const article of articles) {
-    await ArticleModel.updateOne({ ...filter, _id: article._id }, {
-      $set: { topic: archiveTopic(article.evidenceTitle, article.title) },
-    }, { timestamps: false });
+  const articles = await rows<{_id:string; title:string; evidenceTitle:string}>(
+    `SELECT _id,title,"evidenceTitle" FROM articles WHERE category='science' AND topic IS NULL`);
+  for (const article of articles) {
+    await pool.query('UPDATE articles SET topic=$2 WHERE _id=$1 AND topic IS NULL',
+      [article._id, archiveTopic(article.evidenceTitle, article.title)]);
   }
-  for (const [topic, title] of archiveCorrections) {
-    await ArticleModel.updateMany({
-      category: 'science', topic: topic === 'earth' ? 'space' : 'other', title,
-      createdAt: { $lt: new Date('2026-12-16T08:58:04Z') },
-    }, { $set: { topic } }, { timestamps: false });
+  for (const [topic,title] of archiveCorrections) {
+    await pool.query(`UPDATE articles SET topic=$1 WHERE category='science' AND topic=$2
+      AND title ~ $3 AND "createdAt"<'2026-12-16T08:58:04Z'`, [topic,topic === 'earth' ? 'space' : 'other',title.source]);
   }
 }

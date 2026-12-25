@@ -8,10 +8,11 @@
     "dev": "node --env-file-if-exists=.env --watch --import tsx src/index.ts",
     "start": "node --env-file-if-exists=.env dist/index.js",
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test src/migrations/repair-archive.test.ts src/services/article-body.test.ts src/services/news-headline.test.ts src/services/pipeline-refresh.test.ts src/services/science-selection.test.ts src/services/translation-numbers.test.ts src/services/gemini.test.ts src/services/edition.test.ts",
+    "test": "node --import tsx --test src/migrations/repair-archive.test.ts src/services/article-body.test.ts src/services/news-headline.test.ts src/services/pipeline-refresh.test.ts src/services/science-selection.test.ts src/services/translation-numbers.test.ts src/services/gemini.test.ts src/services/edition.test.ts src/postgres.test.ts",
     "seed": "node --env-file-if-exists=.env --import tsx src/seed.ts",
     "mcp:check": "node scripts/check-mcp.mjs",
-    "pipeline:run": "node --env-file-if-exists=.env scripts/run-pipeline.mjs"
+    "pipeline:run": "node --env-file-if-exists=.env scripts/run-pipeline.mjs",
+    "db:migrate": "node --env-file-if-exists=.env --import tsx src/migrate.ts"
   },
   "dependencies": {
     "@dorpon/shared": "workspace:*",
@@ -21,13 +22,16 @@
     "domhandler": "5.0.3",
     "hono": "^4.11.0",
     "ipaddr.js": "^2.2.0",
-    "mongoose": "^9.0.0",
     "node-cron": "^4.2.1",
+    "pg": "^8.23.1",
     "rss-parser": "^3.13.0",
     "zod": "^4.1.0"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
     "@types/node": "^22.15.0",
+    "@types/pg": "^8.23.1",
+    "mongodb": "~7.9.1",
     "tsx": "^4.20.0"
   }
 }

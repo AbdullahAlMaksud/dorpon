@@ -24,8 +24,8 @@ export function createPipelineRunner(
 
   async function status(id?: string): Promise<PipelineJob | null> {
     const job = id
-      ? await jobs.findById(id).lean()
-      : await jobs.findOne().sort({ startedAt: -1 }).lean();
+      ? await jobs.get(id)
+      : await jobs.get();
     if (!job) return null;
     if (runningStages.includes(job.stage) && job.deadlineAt.getTime() < now()) {
       await jobs.updateOne({ _id: job._id, stage: { $in: runningStages } }, {
@@ -48,14 +48,14 @@ export function createPipelineRunner(
     let rejectReady!: (error: unknown) => void;
     const started = new Promise<PipelineJob>((resolve, reject) => { ready = resolve; rejectReady = reject; });
     const work = lease(env.PIPELINE_LEASE_SECONDS, shutdown.signal, async (leaseSignal) => {
-      // Check inside the shared MongoDB lease so visitors across instances cannot race.
+      // Check inside the shared PostgreSQL lease so visitors across instances cannot race.
       if (onlyIfStale) {
         const published = await counts(new Date(now()));
         if (published.science >= limits.science && published.facts >= limits.facts) {
           throw new AppError(409, 'PIPELINE_FRESH', 'আজকের সব লেখা প্রকাশিত হয়েছে।');
         }
       }
-      const latest = await jobs.findOne().sort({ startedAt: -1 }).lean();
+      const latest = await jobs.get();
       const fallback = latest !== null && request.mode === 'latest' && latest._id === request.parentJobId &&
         !latest.fallbackUsed &&
         (latest.mode ?? 'trending') === 'trending' && latest.stage === 'completed' &&
@@ -83,7 +83,7 @@ export function createPipelineRunner(
         await jobs.updateOne({ _id: latest._id }, { $set: { fallbackUsed: true } });
       }
       ready(pipelineJobSchema.parse({
-        ...job.toObject(), id, startedAt: startedAt.toISOString(),
+        ...job, id, startedAt: startedAt.toISOString(),
         deadlineAt: deadlineAt.toISOString(), nextRunAt: nextRunAt.toISOString(),
       }));
       const deadline = AbortSignal.timeout(env.PIPELINE_MAX_SECONDS * 1000);

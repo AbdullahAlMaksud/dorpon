@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { PipelineLeaseModel } from '../models/pipeline-lease.model.js';
-import { AppError, isDuplicateKey } from '../middleware/error.middleware.js';
+import { pool } from '../config/db.js';
+import { AppError } from '../middleware/error.middleware.js';
 
 const LEASE_ID = 'daily-news';
 
@@ -11,31 +11,21 @@ export async function withPipelineLease<T>(
 ) {
   shutdown.throwIfAborted();
   const owner = randomUUID();
-  const ownerFilter = { _id: LEASE_ID, owner };
   const leaseMs = leaseSeconds * 1000;
-  const expiresAt = () => new Date(Date.now() + leaseMs);
   const lostLease = new AbortController();
   const signal = AbortSignal.any([shutdown, lostLease.signal]);
 
-  try {
-    await PipelineLeaseModel.updateOne(
-      { _id: LEASE_ID, expiresAt: { $lte: new Date() } },
-      { $set: { owner, expiresAt: expiresAt() } },
-      { upsert: true },
-    );
-  } catch (error) {
-    if (isDuplicateKey(error)) throw new AppError(409, 'PIPELINE_RUNNING', 'A pipeline run is already in progress');
-    throw error;
-  }
+  const acquired = await pool.query(`INSERT INTO pipeline_leases VALUES ($1,$2,now()+$3 * interval '1 second')
+    ON CONFLICT (_id) DO UPDATE SET owner=$2, "expiresAt"=excluded."expiresAt"
+    WHERE pipeline_leases."expiresAt"<=now()`, [LEASE_ID, owner, leaseSeconds]);
+  if (!acquired.rowCount) throw new AppError(409, 'PIPELINE_RUNNING', 'A pipeline run is already in progress');
 
   let heartbeat: Promise<void> | undefined;
   const timer = setInterval(() => {
     if (heartbeat || signal.aborted) return;
-    heartbeat = PipelineLeaseModel.updateOne(
-      { ...ownerFilter, expiresAt: { $gt: new Date() } },
-      { $set: { expiresAt: expiresAt() } },
-    ).then(({ matchedCount }) => {
-      if (!matchedCount) throw new Error('Pipeline lease expired');
+    heartbeat = pool.query(`UPDATE pipeline_leases SET "expiresAt"=now()+$3 * interval '1 second'
+      WHERE _id=$1 AND owner=$2 AND "expiresAt">now()`, [LEASE_ID, owner, leaseSeconds]).then(({ rowCount }) => {
+      if (!rowCount) throw new Error('Pipeline lease expired');
     }).catch(() => {
       lostLease.abort(new AppError(503, 'PIPELINE_LEASE_LOST', 'Pipeline lease could not be renewed'));
     }).finally(() => {
@@ -50,7 +40,7 @@ export async function withPipelineLease<T>(
     clearInterval(timer);
     await heartbeat;
     try {
-      await PipelineLeaseModel.deleteOne(ownerFilter);
+      await pool.query('DELETE FROM pipeline_leases WHERE _id=$1 AND owner=$2', [LEASE_ID,owner]);
     } catch {
       console.error('Could not release pipeline lease. It will expire automatically.');
     }
